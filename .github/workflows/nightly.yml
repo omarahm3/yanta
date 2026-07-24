@@ -110,7 +110,7 @@ jobs:
           prerelease: true
           name: YANTA Nightly ${{ needs.guard.outputs.date }}
           body: |
-            Automated nightly build of `master` @ ${{ github.sha }}.
+            Automated nightly build of `${{ github.ref_name }}` @ ${{ github.sha }}.
 
             ⚠️ Unstable canary channel — expect breakage. Not for production use.
             For the tested release, use the latest stable version instead.
