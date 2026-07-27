@@ -62,6 +62,12 @@ sudo dpkg -i yanta_<version>_amd64.deb
 curl -sSL https://raw.githubusercontent.com/omarahm3/yanta/master/install.sh | bash
 ```
 
+The script installs the latest stable release. To install a specific tag — a beta, or an older version — set `YANTA_VERSION`:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/omarahm3/yanta/master/install.sh | YANTA_VERSION=v2.13.0-beta.3 bash
+```
+
 Yanta is Wayland-friendly and automatically handles X11/Wayland/NVIDIA configurations.
 
 ### Windows

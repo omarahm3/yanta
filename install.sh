@@ -53,9 +53,19 @@ check_root() {
     fi
 }
 
-get_latest_version() {
+resolve_version() {
+    if [ -n "$YANTA_VERSION" ]; then
+        VERSION="${YANTA_VERSION#v}"
+        if [ -z "$VERSION" ]; then
+            print_error "YANTA_VERSION is set but empty."
+            exit 1
+        fi
+        print_info "Requested version: v$VERSION"
+        return
+    fi
+
     print_info "Fetching latest release version..."
-    
+
     if command -v curl >/dev/null 2>&1; then
         VERSION=$(curl -sSL "https://api.github.com/repos/$GITHUB_REPO/releases/latest" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
     elif command -v wget >/dev/null 2>&1; then
@@ -174,7 +184,7 @@ main() {
     print_info "Detected OS: $OS"
     
     check_root
-    get_latest_version
+    resolve_version
     
     if [[ "$OS" =~ ^(arch|manjaro|endeavouros|cachyos|artix|garuda)$ ]] || [[ "$OS_LIKE" == *"arch"* ]]; then
         install_arch
