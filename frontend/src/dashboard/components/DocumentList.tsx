@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Archive, FilePlus, FileText, FolderPlus, PenTool, Split } from "lucide-react";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSidebarStateStore } from "../../shared/stores/sidebarState.store";
 import type { Document } from "../../shared/types/Document";
 import {
@@ -73,19 +73,51 @@ export const DocumentList: React.FC<DocumentListProps> = ({
 	onShowActiveDocuments,
 }) => {
 	const listRef = useRef<HTMLDivElement>(null);
+	const [scrollMargin, setScrollMargin] = useState(0);
+	// Auto-scrolling on a pointer-driven highlight change moves rows out from
+	// under the cursor between mousedown and mouseup, which swallows the click.
+	const interactionSourceRef = useRef<"keyboard" | "pointer">("keyboard");
+
+	useEffect(() => {
+		const markPointer = () => {
+			interactionSourceRef.current = "pointer";
+		};
+		const markKeyboard = () => {
+			interactionSourceRef.current = "keyboard";
+		};
+		window.addEventListener("pointerdown", markPointer, true);
+		window.addEventListener("keydown", markKeyboard, true);
+		return () => {
+			window.removeEventListener("pointerdown", markPointer, true);
+			window.removeEventListener("keydown", markKeyboard, true);
+		};
+	}, []);
 
 	const virtualizer = useVirtualizer({
 		count: documents.length,
 		getScrollElement: () => scrollRef?.current ?? null,
 		estimateSize: () => DOCUMENT_ROW_ESTIMATE,
 		gap: DOCUMENT_ROW_GAP,
+		scrollMargin,
 		getItemKey: (index) => documents[index]?.path ?? index,
 		enabled: !!scrollRef && documents.length > 0,
 	});
 
 	const virtualItems = virtualizer.getVirtualItems();
 
+	// The list starts below the scroll container's top padding; without this
+	// offset the virtualizer misjudges which rows are visible.
+	useLayoutEffect(() => {
+		const list = listRef.current;
+		const scroller = scrollRef?.current;
+		if (!list || !scroller) return;
+		const offset =
+			list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+		setScrollMargin((prev) => (Math.abs(prev - offset) < 0.5 ? prev : offset));
+	}, [scrollRef, documents.length]);
+
 	useEffect(() => {
+		if (interactionSourceRef.current === "pointer") return;
 		if (scrollRef?.current && documents.length > 0 && highlightedIndex >= 0) {
 			virtualizer.scrollToIndex(highlightedIndex, { align: "auto" });
 		}
@@ -158,7 +190,7 @@ export const DocumentList: React.FC<DocumentListProps> = ({
 								top: 0,
 								left: 0,
 								width: "100%",
-								transform: `translateY(${virtualRow.start}px)`,
+								transform: `translateY(${virtualRow.start - scrollMargin}px)`,
 							}}
 						>
 							<DocumentListItem
