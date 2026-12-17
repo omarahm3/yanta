@@ -1,4 +1,12 @@
-import React, { createContext, type ReactNode, useCallback, useMemo, useState } from "react";
+import React, {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
+import { useDialog } from "../../shared/stores/dialog.store";
 import type { HelpCommand } from "../components/HelpSection";
 
 interface HelpContextType {
@@ -20,6 +28,15 @@ export const HelpProvider: React.FC<HelpProviderProps> = ({ children }) => {
 	const [isOpen, setIsOpen] = useState(false);
 	const [pageCommands, setPageCommands] = useState<HelpCommand[]>([]);
 	const [pageName, setPageName] = useState("GENERAL");
+	const { openDialog, closeDialog } = useDialog();
+
+	// Register with the dialog store while open so global Escape handlers can
+	// tell the help modal is up and stay out of its way.
+	useEffect(() => {
+		if (!isOpen) return;
+		openDialog();
+		return () => closeDialog();
+	}, [isOpen, openDialog, closeDialog]);
 
 	const openHelp = useCallback(() => {
 		setIsOpen(true);

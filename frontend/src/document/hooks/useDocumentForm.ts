@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { BlockNoteBlock, DocumentKind, ExcalidrawScene } from "../../shared/types/Document";
 import { extractTitleFromBlocks } from "../utils/documentUtils";
 
@@ -22,18 +22,29 @@ export const useDocumentForm = (initialData?: DocumentFormData) => {
 	const [formData, setFormData] = useState<DocumentFormData>(() =>
 		initialData ? { ...initialData } : { ...DEFAULT_FORM_DATA },
 	);
+	const formDataRef = useRef(formData);
 	const [hasChanges, setHasChanges] = useState(false);
 
-	const updateFormData = useCallback((updater: (prev: DocumentFormData) => DocumentFormData) => {
-		setFormData((prev) => {
+	const applyFormData = useCallback((next: DocumentFormData) => {
+		formDataRef.current = next;
+		setFormData(next);
+	}, []);
+
+	// React state updaters must be pure (they re-run under StrictMode and can
+	// be restarted under concurrent rendering), so the dirty-flag side effect
+	// lives here, against a ref mirror, not inside setFormData.
+	const updateFormData = useCallback(
+		(updater: (prev: DocumentFormData) => DocumentFormData) => {
+			const prev = formDataRef.current;
 			const next = updater(prev);
 			if (prev === next) {
-				return prev;
+				return;
 			}
-			setHasChanges((current) => (current ? current : true));
-			return next;
-		});
-	}, []);
+			applyFormData(next);
+			setHasChanges(true);
+		},
+		[applyFormData],
+	);
 
 	const setTitle = useCallback(
 		(title: string) => {
@@ -106,14 +117,16 @@ export const useDocumentForm = (initialData?: DocumentFormData) => {
 		[updateFormData],
 	);
 
-	const initializeForm = useCallback((data: DocumentFormData) => {
-		const title =
-			data.title || (data.kind === "document" ? extractTitleFromBlocks(data.blocks) : data.title);
-		const formData = { ...data, title };
+	const initializeForm = useCallback(
+		(data: DocumentFormData) => {
+			const title =
+				data.title || (data.kind === "document" ? extractTitleFromBlocks(data.blocks) : data.title);
 
-		setFormData(formData);
-		setHasChanges(false);
-	}, []);
+			applyFormData({ ...data, title });
+			setHasChanges(false);
+		},
+		[applyFormData],
+	);
 
 	const resetChanges = useCallback(() => {
 		setHasChanges(false);
