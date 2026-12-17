@@ -9,6 +9,7 @@ import {
 import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { useHotkeyContext } from "../../hotkeys";
 import { classifyEventTarget } from "../../hotkeys/utils/hotkeyMatcher";
+import { useCommandLineEnabled } from "../../shared/hooks/useCommandLineEnabled";
 import { useLifoEscape } from "../../shared/hooks/useLifoEscape";
 import type { HelpSectionData, HelpSectionId } from "../utils/helpModalUtils";
 import { categorizeHotkey, getDefaultExpandedSections } from "../utils/helpModalUtils";
@@ -35,10 +36,13 @@ export interface UseHelpModalControllerResult {
 	handleClearSearch: () => void;
 }
 
+const NO_GLOBAL_COMMANDS: typeof GLOBAL_COMMANDS = [];
+
 export function useHelpModalController(): UseHelpModalControllerResult {
 	const { isOpen, closeHelp, pageCommands, pageName } = useHelp();
 	const { getRegisteredHotkeys } = useHotkeyContext();
 	const { timeouts, shortcuts } = useMergedConfig();
+	const { enabled: commandLineEnabled } = useCommandLineEnabled();
 
 	const [searchQuery, setSearchQuery] = useState("");
 	const [expandedSections, setExpandedSections] = useState<Set<HelpSectionId>>(new Set());
@@ -214,13 +218,15 @@ export function useHelpModalController(): UseHelpModalControllerResult {
 	}, [sections, searchQuery]);
 
 	const filteredGlobalCommands = useMemo(() => {
-		if (!searchQuery.trim()) return GLOBAL_COMMANDS;
+		// ":switch"/":sync" only exist while the command line is enabled.
+		const base = commandLineEnabled ? GLOBAL_COMMANDS : NO_GLOBAL_COMMANDS;
+		if (!searchQuery.trim()) return base;
 		const query = searchQuery.toLowerCase();
-		return GLOBAL_COMMANDS.filter(
+		return base.filter(
 			(cmd) =>
 				cmd.command.toLowerCase().includes(query) || cmd.description.toLowerCase().includes(query),
 		);
-	}, [searchQuery]);
+	}, [commandLineEnabled, searchQuery]);
 
 	const filteredPageCommands = useMemo(() => {
 		if (!searchQuery.trim()) return pageCommands;

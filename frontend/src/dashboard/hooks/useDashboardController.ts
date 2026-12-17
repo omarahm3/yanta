@@ -7,6 +7,7 @@ import { useDocumentContext } from "../../document";
 import { useHelp } from "../../help";
 import { useProjectContext } from "../../project";
 import { useNotification, useRecentDocuments, useSidebarSections } from "../../shared/hooks";
+import { useCommandLineEnabled } from "../../shared/hooks/useCommandLineEnabled";
 import { DocumentServiceWrapper } from "../../shared/services/DocumentService";
 import { useDialogStore } from "../../shared/stores/dialog.store";
 import { useProjectStore } from "../../shared/stores/project.store";
@@ -27,7 +28,7 @@ import { type DocumentSortField, type SortDirection, useDocumentSort } from "./u
 
 export type { ConfirmDialogState, MoveDialogState };
 
-const helpCommands = [
+const COMMAND_LINE_HELP_COMMANDS = [
 	{
 		command: `${DocumentCommand.DocumentCommandNew} [text]`,
 		description: "Create a new document in the current project",
@@ -57,6 +58,10 @@ const helpCommands = [
 		description: "Permanently delete multiple (e.g., 'delete 1,3,5 --force --hard')",
 	},
 ];
+
+// Stable empty reference so the setPageContext effect deps stay stable when the
+// command line is disabled.
+const NO_HELP_COMMANDS: typeof COMMAND_LINE_HELP_COMMANDS = [];
 
 export interface DashboardControllerOptions {
 	onNavigate?: (page: PageName, state?: NavigationState) => void;
@@ -134,6 +139,8 @@ export function useDashboardController({
 	// Sorting lives here (not in the page) so keyboard/selection index lookups
 	// resolve against the same order the list renders.
 	const { sort, setSort, sortedDocuments: documents } = useDocumentSort(rawDocuments);
+	const { enabled: commandLineEnabled } = useCommandLineEnabled();
+	const helpCommands = commandLineEnabled ? COMMAND_LINE_HELP_COMMANDS : NO_HELP_COMMANDS;
 	const { projects, archivedProjects, loadProjects } = useProjectContext();
 	const [creatingFirstNote, setCreatingFirstNote] = useState(false);
 
@@ -200,7 +207,7 @@ export function useDashboardController({
 
 	useEffect(() => {
 		setPageContext(helpCommands, "Documents");
-	}, [setPageContext]);
+	}, [setPageContext, helpCommands]);
 
 	useEffect(() => {
 		commandInputRef.current?.blur();
