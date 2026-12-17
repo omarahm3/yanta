@@ -133,8 +133,8 @@ func (w *FileWriter) WriteFile(relativePath string, doc *DocumentFile) error {
 
 	// Enforce the same ceiling the read path uses, before replacing the file on
 	// disk. Otherwise an over-limit document is written, then rejected on the
-	// read-back during indexing — and Service.Save deletes the path on index
-	// failure, destroying the existing document on what was meant to be an update.
+	// read-back during indexing — forcing Service.Save to roll the file back to
+	// its previous bytes after every over-limit update.
 	if len(jsonData) > maxDocumentFileBytes {
 		return wrapIOError("write", relativePath,
 			fmt.Errorf("%w: file too large (%d bytes)", ErrValidation, len(jsonData)))

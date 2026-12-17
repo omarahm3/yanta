@@ -94,7 +94,14 @@ func (sm *SyncManager) SetReindexFunc(f func(ctx context.Context, headBefore, he
 }
 
 func (sm *SyncManager) Start() {
+	sm.mu.Lock()
+	if sm.closed.Load() {
+		sm.mu.Unlock()
+		return
+	}
 	sm.ticker = time.NewTicker(tickerInterval)
+	sm.mu.Unlock()
+
 	go sm.runLoop()
 	logger.Debug("sync manager started with timer-based auto-commit")
 }
@@ -152,12 +159,16 @@ func (sm *SyncManager) ReconcileOnStartup() {
 }
 
 func (sm *SyncManager) runLoop() {
+	sm.mu.Lock()
+	ticker := sm.ticker
+	sm.mu.Unlock()
+
 	for {
 		select {
 		case <-sm.done:
 			logger.Debug("sync manager loop stopped")
 			return
-		case <-sm.ticker.C:
+		case <-ticker.C:
 			sm.checkAndSync()
 		}
 	}
@@ -645,9 +656,11 @@ func (sm *SyncManager) Shutdown() {
 		return
 	}
 
+	sm.mu.Lock()
 	if sm.ticker != nil {
 		sm.ticker.Stop()
 	}
+	sm.mu.Unlock()
 
 	close(sm.done)
 }

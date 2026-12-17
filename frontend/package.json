@@ -40,7 +40,7 @@
     "@radix-ui/react-tooltip": "^1.2.14",
     "@tailwindcss/forms": "^0.5.11",
     "@tanstack/react-virtual": "^3.14.8",
-    "@wailsio/runtime": "^3.0.0-alpha.97",
+    "@wailsio/runtime": "^3.1.0",
     "autoprefixer": "^10.5.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

@@ -6,6 +6,7 @@ import { useMergedConfig } from "../config/usePreferencesOverrides";
 import { useHelp } from "../help";
 import { useProjectContext } from "../project";
 import { useNotification, useSidebarSections } from "../shared/hooks";
+import { useDialogStore } from "../shared/stores/dialog.store";
 import type { NavigationState, PageName } from "../shared/types";
 import type { HotkeyConfig } from "../shared/types/hotkeys";
 import { BackendLogger } from "../shared/utils/backendLogger";
@@ -336,7 +337,8 @@ export function useJournalController({
 			if (e.key === "Escape") {
 				if (confirmDialog.isOpen) {
 					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-				} else if (selectedIdsRef.current.size > 0) {
+				} else if (selectedIdsRef.current.size > 0 && useDialogStore.getState().openCount === 0) {
+					// Modals handle their own Escape; never clear the selection behind them.
 					clearSelection();
 				}
 			}

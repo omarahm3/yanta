@@ -49,9 +49,13 @@ func (s *Service) CreateBackup(dataDir string) error {
 		return fmt.Errorf("failed to create backups directory: %w", err)
 	}
 
-	// Create timestamped backup directory
-	timestamp := time.Now().Format("2006-01-02_15-04-05")
-	backupPath := filepath.Join(backupsPath, timestamp)
+	// Create timestamped backup directory. Directory names must stay parseable
+	// by ListBackups, so a same-second collision waits for the next free
+	// second instead of appending a suffix.
+	backupPath, err := allocateUniqueBackupDir(filepath.Join(backupsPath, time.Now().Format("2006-01-02_15-04-05")))
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(backupPath, 0755); err != nil {
 		return fmt.Errorf("failed to create backup directory: %w", err)
@@ -83,6 +87,25 @@ func (s *Service) CreateBackup(dataDir string) error {
 	logger.WithField("backupPath", backupPath).Info("backup created successfully")
 
 	return nil
+}
+
+// allocateUniqueBackupDir returns path, or a path one second later when it is
+// already taken, so rapid backups never merge into one directory.
+func allocateUniqueBackupDir(path string) (string, error) {
+	for i := 0; i < 5; i++ {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return path, nil
+		} else if err != nil {
+			return "", fmt.Errorf("checking backup directory: %w", err)
+		}
+
+		next := time.Now().Truncate(time.Second).Add(time.Second)
+		if d := time.Until(next); d > 0 {
+			time.Sleep(d)
+		}
+		path = filepath.Join(filepath.Dir(path), time.Now().Format("2006-01-02_15-04-05"))
+	}
+	return "", fmt.Errorf("no free backup timestamp within 5 seconds")
 }
 
 // ListBackups returns a list of available backups, sorted by timestamp (newest first)
@@ -229,7 +252,9 @@ func (s *Service) DeleteBackup(backupPath string) error {
 		return fmt.Errorf("backup path is not a directory: %s", backupPath)
 	}
 
-	// Ensure backup is within backups directory (safety check)
+	// Ensure backup is strictly inside the backups directory (safety check).
+	// A prefix match alone would accept sibling dirs like "<backups>2" and the
+	// backups root itself.
 	backupsPath := paths.GetBackupsPath()
 	absBackupPath, err := filepath.Abs(backupPath)
 	if err != nil {
@@ -241,7 +266,9 @@ func (s *Service) DeleteBackup(backupPath string) error {
 		return fmt.Errorf("failed to resolve backups path: %w", err)
 	}
 
-	if !strings.HasPrefix(absBackupPath, absBackupsPath) {
+	rel, err := filepath.Rel(absBackupsPath, absBackupPath)
+	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("backup path is outside backups directory")
 	}
 

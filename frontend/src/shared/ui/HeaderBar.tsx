@@ -109,6 +109,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 											)}
 											onClick={crumb.onClick}
 											aria-current={isLast ? "page" : undefined}
+											// no-drag: a clickable crumb inside the drag region
+											// would otherwise lose its first click to a drag gesture.
+											style={{ "--wails-draggable": "no-drag" } as React.CSSProperties}
 										>
 											{crumb.label}
 										</button>
@@ -139,7 +142,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 						{shortcut.label}
 					</span>
 				))}
-				{headerActions}
+				{headerActions && (
+					// no-drag: without it the webview treats clicks on these controls
+					// as window-drag gestures and the first click is swallowed.
+					<div
+						className="flex items-center gap-2"
+						style={{ "--wails-draggable": "no-drag" } as React.CSSProperties}
+					>
+						{headerActions}
+					</div>
+				)}
 			</div>
 		</div>
 	);

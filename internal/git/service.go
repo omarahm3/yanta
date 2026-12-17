@@ -855,11 +855,18 @@ func (s *Service) PullWithStash(ctx context.Context, path, remote, branch string
 			if pullErr == nil {
 				return fmt.Errorf("pull succeeded but failed to restore stashed changes: %w", err)
 			}
-			logger.WithError(err).Warn("failed to restore stashed changes after failed pull")
+			return composePullStashError(pullErr, err)
 		}
 	}
 
 	return pullErr
+}
+
+// composePullStashError reports the case where both the pull and the stash pop
+// failed: the user's uncommitted changes stay trapped in the stash, so the
+// error must say so — a log warning alone gives the caller no signal.
+func composePullStashError(pullErr, popErr error) error {
+	return fmt.Errorf("pull failed (%w) and stashed changes could not be restored — they remain in the stash, recover with `git stash pop`: %v", pullErr, popErr)
 }
 
 // AheadBehind represents the commit difference between local and remote branches.

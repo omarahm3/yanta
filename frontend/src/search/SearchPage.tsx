@@ -200,7 +200,7 @@ const SearchComponent: React.FC<SearchProps> = ({ onNavigate, onRegisterToggleSi
 				clearTimeout(searchTimeoutRef.current);
 			}
 		};
-	}, [rawQuery, performSearch]);
+	}, [rawQuery, performSearch, timeouts.searchDebounceMs]);
 
 	const groupedResults = useMemo(() => {
 		const groups = new Map<string, GroupedSearchResult>();

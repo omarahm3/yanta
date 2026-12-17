@@ -13,7 +13,6 @@ import { FirstRunOnboarding } from "./components/FirstRunOnboarding";
 import { MoveDocumentDialog } from "./components/MoveDocumentDialog";
 import { StatusBar } from "./components/StatusBar";
 import { useDashboardController } from "./hooks/useDashboardController";
-import { useDocumentSort } from "./hooks/useDocumentSort";
 
 interface DashboardProps {
 	onNavigate?: (page: PageName, state?: NavigationState) => void;
@@ -41,7 +40,9 @@ const DashboardComponent: React.FC<DashboardProps> = ({
 	const newDocKey = formatShortcutKeyForDisplay(shortcuts.dashboard.newDocument.key);
 	const archivedKey = formatShortcutKeyForDisplay(shortcuts.dashboard.toggleArchived.key);
 	const {
-		documents: rawDocuments,
+		documents,
+		sort,
+		setSort,
 		sidebarSections,
 		handleDocumentClick,
 		documentList,
@@ -58,8 +59,6 @@ const DashboardComponent: React.FC<DashboardProps> = ({
 		handleCreateFirstNote,
 		handleStartFirstProject,
 	} = controller;
-
-	const { sort, setSort, sortedDocuments: documents } = useDocumentSort(rawDocuments);
 
 	// Markdown/PDF export only applies to text documents (canvas docs have no
 	// blocks to render). Hide those actions unless the selection includes at
