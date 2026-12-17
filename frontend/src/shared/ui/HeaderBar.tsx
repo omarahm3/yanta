@@ -139,7 +139,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 						{shortcut.label}
 					</span>
 				))}
-				{headerActions}
+				{headerActions && (
+					// no-drag: without it the webview treats clicks on these controls
+					// as window-drag gestures and the first click is swallowed.
+					<div
+						className="flex items-center gap-2"
+						style={{ "--wails-draggable": "no-drag" } as React.CSSProperties}
+					>
+						{headerActions}
+					</div>
+				)}
 			</div>
 		</div>
 	);

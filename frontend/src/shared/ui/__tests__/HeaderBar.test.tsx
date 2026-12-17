@@ -41,4 +41,18 @@ describe("HeaderBar back/forward controls", () => {
 		fireEvent.click(forward);
 		expect(onForward).toHaveBeenCalledTimes(1);
 	});
+
+	it("excludes headerActions from the window drag region", () => {
+		render(
+			<HeaderBar
+				currentPage="Documents"
+				breadcrumb="Home"
+				headerActions={<button type="button">act</button>}
+			/>,
+		);
+		// The header is a Wails drag region; interactive actions must sit in a
+		// no-drag container or the webview swallows the first click.
+		const wrapper = screen.getByRole("button", { name: "act" }).parentElement;
+		expect(wrapper?.getAttribute("style")).toContain("--wails-draggable: no-drag");
+	});
 });
