@@ -55,4 +55,15 @@ describe("HeaderBar back/forward controls", () => {
 		const wrapper = screen.getByRole("button", { name: "act" }).parentElement;
 		expect(wrapper?.getAttribute("style")).toContain("--wails-draggable: no-drag");
 	});
+
+	it("marks clickable breadcrumbs as no-drag", () => {
+		render(
+			<HeaderBar
+				currentPage="Documents"
+				breadcrumbs={[{ label: "Work", onClick: vi.fn() }, { label: "Documents" }]}
+			/>,
+		);
+		const crumb = screen.getByRole("button", { name: "Work" });
+		expect(crumb.getAttribute("style")).toContain("--wails-draggable: no-drag");
+	});
 });

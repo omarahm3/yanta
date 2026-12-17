@@ -109,6 +109,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 											)}
 											onClick={crumb.onClick}
 											aria-current={isLast ? "page" : undefined}
+											// no-drag: a clickable crumb inside the drag region
+											// would otherwise lose its first click to a drag gesture.
+											style={{ "--wails-draggable": "no-drag" } as React.CSSProperties}
 										>
 											{crumb.label}
 										</button>
