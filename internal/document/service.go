@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -199,6 +200,23 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		}
 	}
 
+	// Snapshot the on-disk bytes before overwriting so a failed index step can
+	// restore the exact previous content instead of destroying an existing
+	// document (files are the source of truth; an index error is transient).
+	var oldRaw []byte
+	var docAbsPath string
+	if !isNew {
+		var err error
+		docAbsPath, err = s.vault.DocumentPath(docPath)
+		if err != nil {
+			return "", fmt.Errorf("resolving document path: %w", err)
+		}
+		oldRaw, err = os.ReadFile(docAbsPath)
+		if err != nil {
+			return "", fmt.Errorf("reading existing document bytes: %w", err)
+		}
+	}
+
 	if err := s.fm.WriteFile(docPath, docFile); err != nil {
 		logger.WithError(err).WithField("path", docPath).Error("failed to write document file")
 		return "", fmt.Errorf("writing document file: %w", err)
@@ -218,7 +236,13 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 
 	if err := s.indexer.IndexDocument(ctx, docPath); err != nil {
 		logger.WithError(err).WithField("path", docPath).Error("failed to index document")
-		_ = s.fm.DeleteFile(docPath)
+		if isNew {
+			_ = s.fm.DeleteFile(docPath)
+		} else {
+			if rerr := writeFileAtomic(docAbsPath, oldRaw); rerr != nil {
+				logger.WithError(rerr).WithField("path", docPath).Error("failed to restore previous document content after index failure")
+			}
+		}
 		return "", fmt.Errorf("indexing document: %w", err)
 	}
 

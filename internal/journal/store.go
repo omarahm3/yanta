@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"yanta/internal/project"
 	"yanta/internal/vault"
 )
 
@@ -38,8 +39,21 @@ func (s *Store) GetJournalDir(projectAlias string) string {
 	return filepath.Join(s.vault.RootPath(), "projects", projectAlias, "journal")
 }
 
+// validateTarget guards every filesystem path built from caller input: the
+// alias must match the project alias format and the date must be YYYY-MM-DD,
+// so neither can traverse outside the vault.
+func validateTarget(projectAlias, date string) error {
+	if err := project.ValidateAlias(projectAlias); err != nil {
+		return fmt.Errorf("invalid project alias: %w", err)
+	}
+	return ValidateDate(date)
+}
+
 // Exists checks if a journal file exists.
 func (s *Store) Exists(projectAlias, date string) bool {
+	if validateTarget(projectAlias, date) != nil {
+		return false
+	}
 	absPath := s.GetAbsolutePath(projectAlias, date)
 	_, err := os.Stat(absPath)
 	return err == nil
@@ -47,6 +61,9 @@ func (s *Store) Exists(projectAlias, date string) bool {
 
 // ReadFile reads a journal file. If the file doesn't exist, returns a new empty journal.
 func (s *Store) ReadFile(projectAlias, date string) (*JournalFile, error) {
+	if err := validateTarget(projectAlias, date); err != nil {
+		return nil, err
+	}
 	absPath := s.GetAbsolutePath(projectAlias, date)
 
 	data, err := os.ReadFile(absPath)
@@ -68,6 +85,9 @@ func (s *Store) ReadFile(projectAlias, date string) (*JournalFile, error) {
 
 // WriteFile writes a journal file to disk.
 func (s *Store) WriteFile(projectAlias, date string, file *JournalFile) error {
+	if err := validateTarget(projectAlias, date); err != nil {
+		return err
+	}
 	absPath := s.GetAbsolutePath(projectAlias, date)
 
 	// Ensure directory exists
@@ -98,6 +118,9 @@ func (s *Store) WriteFile(projectAlias, date string, file *JournalFile) error {
 
 // DeleteFile deletes a journal file from disk.
 func (s *Store) DeleteFile(projectAlias, date string) error {
+	if err := validateTarget(projectAlias, date); err != nil {
+		return err
+	}
 	absPath := s.GetAbsolutePath(projectAlias, date)
 
 	if err := os.Remove(absPath); err != nil && !os.IsNotExist(err) {
@@ -109,6 +132,9 @@ func (s *Store) DeleteFile(projectAlias, date string) error {
 
 // ListDates returns all journal dates for a project.
 func (s *Store) ListDates(projectAlias string) ([]string, error) {
+	if err := project.ValidateAlias(projectAlias); err != nil {
+		return nil, fmt.Errorf("invalid project alias: %w", err)
+	}
 	journalDir := s.GetJournalDir(projectAlias)
 
 	entries, err := os.ReadDir(journalDir)

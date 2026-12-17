@@ -159,7 +159,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 
 	relPath, err := w.vault.RelativePath(event.Name)
 	if err != nil {
-		w.errors <- fmt.Errorf("converting to relative path: %w", err)
+		w.handleError(fmt.Errorf("converting to relative path: %w", err))
 		return
 	}
 
@@ -181,13 +181,20 @@ func (w *Watcher) scheduleIndexing(relPath string, op fsnotify.Op) {
 		timer.Stop()
 	}
 
-	w.debounce[relPath] = time.AfterFunc(w.debounceWindow, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(w.debounceWindow, func() {
 		w.executeIndexing(relPath, op)
 
 		w.debounceMu.Lock()
-		delete(w.debounce, relPath)
+		// Only remove ourselves if we are still the registered timer: a newer
+		// timer installed while executeIndexing ran must not be dropped, or it
+		// becomes unstoppable and fires unsuppressed.
+		if w.debounce[relPath] == timer {
+			delete(w.debounce, relPath)
+		}
 		w.debounceMu.Unlock()
 	})
+	w.debounce[relPath] = timer
 }
 
 func (w *Watcher) executeIndexing(relPath string, op fsnotify.Op) {
@@ -207,7 +214,7 @@ func (w *Watcher) executeIndexing(relPath string, op fsnotify.Op) {
 		}
 
 		if err := w.indexer.IndexDocument(ctx, relPath); err != nil {
-			w.errors <- fmt.Errorf("indexing %s: %w", relPath, err)
+			w.handleError(fmt.Errorf("indexing %s: %w", relPath, err))
 		}
 		// Record what we just reconciled so a duplicate event for the same content
 		// (or a later app write) is recognized and not reported again.
@@ -224,7 +231,7 @@ func (w *Watcher) executeIndexing(relPath string, op fsnotify.Op) {
 		w.forgetReconciled(relPath)
 		if err := w.indexer.RemoveDocumentCompletely(ctx, relPath); err != nil {
 			if !strings.Contains(err.Error(), "not found") {
-				w.errors <- fmt.Errorf("removing %s: %w", relPath, err)
+				w.handleError(fmt.Errorf("removing %s: %w", relPath, err))
 			}
 		}
 
@@ -232,7 +239,7 @@ func (w *Watcher) executeIndexing(relPath string, op fsnotify.Op) {
 		w.forgetReconciled(relPath)
 		if err := w.indexer.RemoveDocumentCompletely(ctx, relPath); err != nil {
 			if !strings.Contains(err.Error(), "not found") {
-				w.errors <- fmt.Errorf("removing renamed %s: %w", relPath, err)
+				w.handleError(fmt.Errorf("removing renamed %s: %w", relPath, err))
 			}
 		}
 	}

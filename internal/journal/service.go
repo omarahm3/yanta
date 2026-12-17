@@ -14,6 +14,7 @@ import (
 
 	"yanta/internal/events"
 	"yanta/internal/logger"
+	"yanta/internal/project"
 	"yanta/internal/search"
 	"yanta/internal/vault"
 )
@@ -419,6 +420,15 @@ func (s *Service) UpdateEntry(ctx context.Context, req UpdateEntryRequest) (*Jou
 func (s *Service) PromoteToDocument(ctx context.Context, req PromoteRequest) (string, error) {
 	if err := ValidateDate(req.Date); err != nil {
 		return "", fmt.Errorf("invalid date: %w", err)
+	}
+
+	req.SourceProject = strings.TrimSpace(req.SourceProject)
+	req.TargetProject = strings.TrimSpace(req.TargetProject)
+	if err := project.ValidateAlias(req.SourceProject); err != nil {
+		return "", fmt.Errorf("invalid source project: %w", err)
+	}
+	if err := project.ValidateAlias(req.TargetProject); err != nil {
+		return "", fmt.Errorf("invalid target project: %w", err)
 	}
 
 	if req.Title == "" {

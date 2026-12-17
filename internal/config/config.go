@@ -208,6 +208,9 @@ func Init() error {
 	return initErr
 }
 
+// Get returns a copy of the active config. Callers hold the pointer past the
+// read lock while setters mutate the shared instance under the write lock, so
+// handing out the instance itself would race.
 func Get() *Config {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -215,7 +218,8 @@ func Get() *Config {
 	if instance == nil {
 		return &Config{LogLevel: "info"}
 	}
-	return instance
+	cfg := *instance
+	return &cfg
 }
 
 func GetLogLevel() string {
