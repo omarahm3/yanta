@@ -33,6 +33,7 @@ export {
 	getShortcutsForSettings,
 	getShortcutsForSettingsFromMerged,
 	JOURNAL_SHORTCUTS,
+	LEADER_SHORTCUTS,
 	PANE_SHORTCUTS,
 	PROJECTS_SHORTCUTS,
 	parseDisplayKeyToConfigKey,

@@ -38,13 +38,8 @@ const COMMAND_TO_CONFIG: Partial<Record<CommandId, { group: string; key: string 
 };
 
 const COMMAND_KEYBOARD_MAPPINGS: Partial<Record<CommandId, ShortcutMapping>> = {
-	"nav-journal": { key: "J", ctrlKey: true },
-	"nav-search": { key: "F", ctrlKey: true, shiftKey: true },
 	"new-document": { key: "N", ctrlKey: true },
-	"nav-settings": { key: ",", ctrlKey: true },
 	"git-sync": { key: "S", ctrlKey: true, shiftKey: true },
-	"nav-dashboard": { key: "D", ctrlKey: true },
-	"nav-projects": { key: "P", ctrlKey: true, shiftKey: true },
 	"toggle-sidebar": { key: "B", ctrlKey: true },
 	"command-palette": { key: "K", ctrlKey: true },
 	"nav-today": { key: "T", ctrlKey: true },

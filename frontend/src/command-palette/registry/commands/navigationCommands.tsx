@@ -1,4 +1,5 @@
 import { BookOpen, Calendar, Folder, LayoutDashboard, Search, Settings } from "lucide-react";
+import { formatShortcutKeyForDisplay, LEADER_SHORTCUTS } from "@/config/shortcuts";
 import type { CommandOption } from "../../../shared/ui";
 import { todayLocalString } from "../../../shared/utils/date";
 import { getShortcutForCommand } from "../../../shared/utils/shortcuts";
@@ -15,7 +16,7 @@ export function registerNavigationCommands(
 			icon: <LayoutDashboard className="text-lg" />,
 			text: "Go to Documents",
 			hint: "Home",
-			shortcut: getShortcutForCommand("nav-dashboard"),
+			shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.dashboard.key),
 			group: "Navigation",
 			keywords: ["home", "main", "list", "documents"],
 			action: () => {
@@ -28,7 +29,7 @@ export function registerNavigationCommands(
 			icon: <Folder className="text-lg" />,
 			text: "Go to Projects",
 			hint: "Manage projects",
-			shortcut: getShortcutForCommand("nav-projects"),
+			shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.projects.key),
 			group: "Navigation",
 			action: () => {
 				onNavigate("projects");
@@ -40,7 +41,7 @@ export function registerNavigationCommands(
 			icon: <Search className="text-lg" />,
 			text: "Go to Search",
 			hint: "Find documents",
-			shortcut: getShortcutForCommand("nav-search"),
+			shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.search.key),
 			group: "Navigation",
 			keywords: ["find", "lookup"],
 			action: () => {
@@ -53,7 +54,7 @@ export function registerNavigationCommands(
 			icon: <BookOpen className="text-lg" />,
 			text: "Go to Journal",
 			hint: "Quick notes",
-			shortcut: getShortcutForCommand("nav-journal"),
+			shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.journal.key),
 			group: "Navigation",
 			keywords: ["diary", "daily", "notes", "log"],
 			action: () => {
@@ -66,7 +67,7 @@ export function registerNavigationCommands(
 			icon: <Settings className="text-lg" />,
 			text: "Go to Settings",
 			hint: "Configure app",
-			shortcut: getShortcutForCommand("nav-settings"),
+			shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.settings.key),
 			group: "Navigation",
 			keywords: ["preferences", "config", "options"],
 			action: () => {
