@@ -5,12 +5,11 @@ import "@fontsource/jetbrains-mono/500.css";
 
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { App, CrashBoundary } from "@/app";
 import { ReducedEffectsInit } from "@/shared/stores/appearance.store";
 import { ThemeInit } from "@/shared/stores/theme.store";
+import { CrashBoundary } from "./app/CrashBoundary";
 import { HotkeyProvider } from "./hotkeys";
-import { QuickCapture } from "./quick-capture";
-import { ToastProvider } from "./shared/ui";
+import { ToastProvider } from "./shared/ui/Toast";
 import { BackendLogger, enableBackendLogging } from "./shared/utils/backendLogger";
 import { installProductionLockdown } from "./shared/utils/productionLockdown";
 import "./styles/tailwind.css";
@@ -62,28 +61,41 @@ const root = createRoot(container);
 const isQuickCapture = new URLSearchParams(window.location.search).get("mode") === "quick-capture";
 BackendLogger.info("[main.tsx] Mode:", "isQuickCapture:", isQuickCapture);
 
-if (isQuickCapture) {
-	root.render(
-		<React.StrictMode>
-			<CrashBoundary>
-				<ToastProvider>
-					<HotkeyProvider>
-						<ThemeInit />
-						<ReducedEffectsInit />
-						<QuickCapture />
-					</HotkeyProvider>
-				</ToastProvider>
-			</CrashBoundary>
-		</React.StrictMode>,
-	);
-} else {
-	root.render(
-		<React.StrictMode>
-			<CrashBoundary>
-				<App />
-			</CrashBoundary>
-		</React.StrictMode>,
-	);
+function logEntryLoadFailure(err: unknown): never {
+	BackendLogger.error("[main.tsx] Failed to load entry", err);
+	throw err;
 }
 
-BackendLogger.info("[main.tsx] App rendered successfully");
+if (isQuickCapture) {
+	void import("./quick-capture")
+		.then(({ QuickCapture }) => {
+			root.render(
+				<React.StrictMode>
+					<CrashBoundary>
+						<ToastProvider>
+							<HotkeyProvider>
+								<ThemeInit />
+								<ReducedEffectsInit />
+								<QuickCapture />
+							</HotkeyProvider>
+						</ToastProvider>
+					</CrashBoundary>
+				</React.StrictMode>,
+			);
+			BackendLogger.info("[main.tsx] App rendered successfully");
+		})
+		.catch(logEntryLoadFailure);
+} else {
+	void import("@/app")
+		.then(({ App }) => {
+			root.render(
+				<React.StrictMode>
+					<CrashBoundary>
+						<App />
+					</CrashBoundary>
+				</React.StrictMode>,
+			);
+			BackendLogger.info("[main.tsx] App rendered successfully");
+		})
+		.catch(logEntryLoadFailure);
+}
