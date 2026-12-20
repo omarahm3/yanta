@@ -2,11 +2,14 @@
 package config
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -185,8 +188,18 @@ func Init() error {
 			cfg.LogLevel = "info"
 		}
 
+		if _, err := logrus.ParseLevel(cfg.LogLevel); err != nil {
+			initErr = fmt.Errorf("invalid log_level in config: %w", err)
+			instance = cfg
+			return
+		}
+
 		if level := os.Getenv("YANTA_LOG_LEVEL"); level != "" {
-			cfg.LogLevel = strings.ToLower(level)
+			if _, err := logrus.ParseLevel(strings.ToLower(level)); err != nil {
+				initErr = fmt.Errorf("invalid YANTA_LOG_LEVEL: %w", err)
+				instance = cfg
+				return
+			}
 		}
 
 		if cfg.AppScale < 0.75 || cfg.AppScale > 2.0 {
@@ -216,10 +229,36 @@ func Get() *Config {
 		return &Config{LogLevel: "info"}
 	}
 	cfg := *instance
+	cfg.Hotkey.QuickCaptureModifiers = slices.Clone(instance.Hotkey.QuickCaptureModifiers)
+
+	s := &cfg.Preferences.Shortcuts
+	s.Global = maps.Clone(s.Global)
+	s.Sidebar = maps.Clone(s.Sidebar)
+	s.Document = maps.Clone(s.Document)
+	s.Dashboard = maps.Clone(s.Dashboard)
+	s.Journal = maps.Clone(s.Journal)
+	s.Projects = maps.Clone(s.Projects)
+	s.QuickCapture = maps.Clone(s.QuickCapture)
+	s.Settings = maps.Clone(s.Settings)
+	s.CommandLine = maps.Clone(s.CommandLine)
+	s.Search = maps.Clone(s.Search)
+	s.Pane = maps.Clone(s.Pane)
+
+	if instance.Preferences.Plugins != nil {
+		// ponytail: nested values inside a plugin config are still shared; switch
+		// to a recursive copy if a caller ever mutates them in place.
+		cfg.Preferences.Plugins = make(map[string]PreferencesPluginConfig, len(instance.Preferences.Plugins))
+		for id, pc := range instance.Preferences.Plugins {
+			cfg.Preferences.Plugins[id] = maps.Clone(pc)
+		}
+	}
 	return &cfg
 }
 
 func GetLogLevel() string {
+	if level := os.Getenv("YANTA_LOG_LEVEL"); level != "" {
+		return strings.ToLower(level)
+	}
 	return Get().LogLevel
 }
 
@@ -313,17 +352,34 @@ func save(cfg *Config) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
-	f, err := os.Create(configPath)
-	if err != nil {
-		return fmt.Errorf("failed to create config file: %w", err)
-	}
-	defer f.Close()
-
-	encoder := toml.NewEncoder(f)
-	if err := encoder.Encode(cfg); err != nil {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
 		return fmt.Errorf("failed to encode config: %w", err)
 	}
 
+	// ponytail: copy of vault.WriteFileAtomic, which config cannot import
+	// (vault -> paths -> config); move it to a leaf package to share it.
+	tmp, err := os.CreateTemp(filepath.Dir(configPath), ".config-*.toml")
+	if err != nil {
+		return fmt.Errorf("failed to create temp config file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("failed to write temp config file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("failed to sync temp config file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("failed to close temp config file: %w", err)
+	}
+	if err := os.Rename(tmpPath, configPath); err != nil {
+		return fmt.Errorf("failed to replace config file: %w", err)
+	}
 	return nil
 }
 

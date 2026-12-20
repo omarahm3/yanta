@@ -3,10 +3,12 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"yanta/internal/testenv"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -247,6 +249,37 @@ func TestConfig_ExistingFields(t *testing.T) {
 	})
 }
 
+func TestConfig_LogLevelEnvNotPersisted(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+	t.Setenv("YANTA_LOG_LEVEL", "TRACE")
+
+	instance = nil
+	instanceOnce = newOnce()
+
+	require.NoError(t, Init())
+	assert.Equal(t, "trace", GetLogLevel())
+	require.NoError(t, SetSidebarVisible(false))
+
+	t.Setenv("YANTA_LOG_LEVEL", "")
+	ResetForTesting()
+	require.NoError(t, Init())
+	assert.Equal(t, "info", GetLogLevel())
+
+	t.Run("invalid env level fails init", func(t *testing.T) {
+		t.Setenv("YANTA_LOG_LEVEL", "verbose")
+		ResetForTesting()
+		assert.ErrorContains(t, Init(), "YANTA_LOG_LEVEL")
+	})
+
+	t.Run("invalid file level fails init", func(t *testing.T) {
+		configPath, err := getConfigPath()
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(configPath, []byte("log_level = \"verbose\"\n"), 0644))
+		ResetForTesting()
+		assert.ErrorContains(t, Init(), "log_level")
+	})
+}
+
 func TestConfig_SidebarVisible(t *testing.T) {
 	tempDir := t.TempDir()
 	testenv.SetTestHome(t, tempDir)
@@ -370,6 +403,81 @@ func TestConfig_LinuxGraphicsMode(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, LinuxGraphicsModeAuto, GetLinuxGraphicsMode())
 	})
+}
+
+func TestConfig_PreferencesBounds(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+
+	cases := []struct {
+		debounce, wantDebounce, panes, wantPanes int
+	}{
+		{debounce: 50, wantDebounce: 0, panes: 1, wantPanes: 0},
+		{debounce: 40000, wantDebounce: 0, panes: 9, wantPanes: 0},
+		{debounce: 500, wantDebounce: 500, panes: 4, wantPanes: 4},
+	}
+	for _, tc := range cases {
+		require.NoError(t, SetPreferencesOverrides(PreferencesOverrides{
+			Timeouts: PreferencesTimeoutsOverrides{AutoSaveDebounceMs: tc.debounce},
+			Layout:   PreferencesLayoutOverrides{MaxPanes: tc.panes},
+		}))
+		got := GetPreferencesOverrides()
+		assert.Equal(t, tc.wantDebounce, got.Timeouts.AutoSaveDebounceMs, "auto_save_debounce_ms %d", tc.debounce)
+		assert.Equal(t, tc.wantPanes, got.Layout.MaxPanes, "max_panes %d", tc.panes)
+	}
+}
+
+func TestConfig_SaveIsAtomic(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions enforced for a non-root user")
+	}
+	testenv.SetTestHome(t, t.TempDir())
+
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+	require.NoError(t, SetSidebarVisible(false))
+
+	configPath, err := getConfigPath()
+	require.NoError(t, err)
+	configDir := filepath.Dir(configPath)
+	require.NoError(t, os.Chmod(configDir, 0500))
+	t.Cleanup(func() { _ = os.Chmod(configDir, 0755) })
+
+	assert.Error(t, SetSidebarVisible(true))
+
+	var onDisk Config
+	_, err = toml.DecodeFile(configPath, &onDisk)
+	require.NoError(t, err)
+	assert.False(t, onDisk.SidebarVisible)
+
+	leftovers, err := filepath.Glob(filepath.Join(configDir, ".config-*.toml"))
+	require.NoError(t, err)
+	assert.Empty(t, leftovers)
+}
+
+func TestConfig_MalformedTOMLFailsInit(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+	require.NoError(t, SetSidebarVisible(false))
+
+	configPath, err := getConfigPath()
+	require.NoError(t, err)
+	malformed := []byte(`log_level = "in`)
+	require.NoError(t, os.WriteFile(configPath, malformed, 0644))
+
+	ResetForTesting()
+	assert.ErrorContains(t, Init(), "failed to decode config")
+
+	onDisk, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, malformed, onDisk)
 }
 
 func newOnce() sync.Once {
