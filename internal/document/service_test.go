@@ -12,6 +12,7 @@ import (
 
 	"yanta/internal/asset"
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/logger"
 	"yanta/internal/project"
 	"yanta/internal/testutil"
@@ -132,7 +133,7 @@ func setupServiceTest(t *testing.T) (*Service, *vault.Vault, func()) {
 		},
 	}
 
-	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cleanup := func() {
 		// Close logger to prevent file handle leak
@@ -1098,7 +1099,7 @@ func setupServiceTestWithTwoProjects(t *testing.T) (*Service, *vault.Vault, func
 		},
 	}
 
-	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cleanup := func() {
 		logger.Close()
@@ -1228,7 +1229,7 @@ func TestService_MoveToProject_NotesAppWrite(t *testing.T) {
 	require.NoError(t, err)
 
 	rec := &recordingWatcher{hashes: map[string]string{}}
-	service.SetWatcher(rec)
+	service.watcher = rec
 
 	newPath, err := service.MoveToProject(context.Background(), docPath, "@other")
 	require.NoError(t, err)
@@ -1402,7 +1403,7 @@ func TestService_ArchiveFlagPersistedInFile(t *testing.T) {
 	ctx := context.Background()
 
 	rec := &recordingWatcher{hashes: map[string]string{}}
-	service.SetWatcher(rec)
+	service.watcher = rec
 
 	path, err := service.Save(ctx, SaveRequest{
 		ProjectAlias: "@test",
@@ -1472,4 +1473,32 @@ func TestService_SoftDeleteByProject_PersistsArchivedFlag(t *testing.T) {
 	file, err := service.fm.ReadFile(path)
 	require.NoError(t, err)
 	assert.True(t, file.Meta.Archived)
+}
+
+func TestService_Save_WaitsForGitOperation(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	release, _, ok := service.gitLock.TryAcquire("auto-sync")
+	require.True(t, ok)
+
+	saved := make(chan error, 1)
+	go func() {
+		_, err := service.Save(context.Background(), SaveRequest{ProjectAlias: "@test", Title: "During rebase", Blocks: []BlockNoteBlock{}})
+		saved <- err
+	}()
+
+	select {
+	case err := <-saved:
+		t.Fatalf("Save must wait while a git operation holds the lock, returned %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case err := <-saved:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Save did not resume after the git operation released the lock")
+	}
 }

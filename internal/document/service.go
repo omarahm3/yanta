@@ -13,6 +13,7 @@ import (
 
 	"yanta/internal/asset"
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/logger"
 	"yanta/internal/project"
 	"yanta/internal/vault"
@@ -45,9 +46,13 @@ type Service struct {
 	eventBus     *events.EventBus
 	saveMu       sync.Mutex // Serializes Save operations to prevent race conditions
 	watcher      Watcher
+	gitLock      *git.OperationLock
 }
 
-func NewService(db *sql.DB, store *Store, v *vault.Vault, idx Indexer, projectCache ProjectCache, eventBus *events.EventBus) *Service {
+func NewService(db *sql.DB, store *Store, v *vault.Vault, idx Indexer, projectCache ProjectCache, eventBus *events.EventBus, watcher Watcher, gitLock *git.OperationLock) *Service {
+	if gitLock == nil {
+		panic("document.NewService: gitLock is required")
+	}
 	return &Service{
 		db:           db,
 		store:        store,
@@ -56,11 +61,9 @@ func NewService(db *sql.DB, store *Store, v *vault.Vault, idx Indexer, projectCa
 		indexer:      idx,
 		projectCache: projectCache,
 		eventBus:     eventBus,
+		watcher:      watcher,
+		gitLock:      gitLock,
 	}
-}
-
-func (s *Service) SetWatcher(w Watcher) {
-	s.watcher = w
 }
 
 func (s *Service) emitEvent(eventName string, payload any) {
@@ -117,6 +120,11 @@ type SaveRequest struct {
 var ErrConflict = errors.New("ERR_CONFLICT: document was modified externally")
 
 func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
+	// A pull or rebase rewrites the working tree and an abort resets it, so a
+	// save landing mid-operation would be lost; wait for the git operation.
+	releaseGit := s.gitLock.HoldShared()
+	defer releaseGit()
+
 	// Serialize Save operations to prevent race conditions where concurrent saves
 	// can cause file write conflicts and FK constraint errors during IndexDocument.
 	// This ensures that WriteFile and IndexDocument are atomic with respect to each other.
