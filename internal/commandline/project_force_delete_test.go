@@ -19,6 +19,9 @@ type noopIndexer struct{}
 func (noopIndexer) IndexDocument(context.Context, string) error   { return nil }
 func (noopIndexer) ReindexDocument(context.Context, string) error { return nil }
 func (noopIndexer) RemoveDocument(context.Context, string) error  { return nil }
+func (noopIndexer) IndexDocumentFile(context.Context, string, *document.DocumentFile) error {
+	return nil
+}
 
 type projectCommandTestEnv struct {
 	cmds           *ProjectCommands

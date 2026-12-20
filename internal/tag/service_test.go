@@ -35,12 +35,15 @@ func (m *mockProjectCache) GetByAlias(ctx context.Context, alias string) (*proje
 }
 
 func (m *mockIndexer) IndexDocument(ctx context.Context, docPath string) error {
-	m.indexedPaths = append(m.indexedPaths, docPath)
-
 	file, err := m.fm.ReadFile(docPath)
 	if err != nil {
 		return err
 	}
+	return m.IndexDocumentFile(ctx, docPath, file)
+}
+
+func (m *mockIndexer) IndexDocumentFile(ctx context.Context, docPath string, file *document.DocumentFile) error {
+	m.indexedPaths = append(m.indexedPaths, docPath)
 
 	existing, err := m.store.GetByPath(ctx, docPath)
 	if err != nil {

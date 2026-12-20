@@ -27,12 +27,19 @@ func NewFileReader(v *vault.Vault) *FileReader {
 }
 
 func (r *FileReader) ReadFile(relativePath string) (*DocumentFile, error) {
+	doc, _, err := r.ReadFileRaw(relativePath)
+	return doc, err
+}
+
+// ReadFileRaw returns the parsed document together with the exact bytes it was
+// parsed from.
+func (r *FileReader) ReadFileRaw(relativePath string) (*DocumentFile, []byte, error) {
 	logger.WithField("relativePath", relativePath).Debug("FileReader.ReadFile called")
 
 	absPath, err := r.vault.DocumentPath(relativePath)
 	if err != nil {
 		logger.WithError(err).WithField("relativePath", relativePath).Error("failed to resolve document path")
-		return nil, wrapIOError("read", relativePath, fmt.Errorf("%w: %v", ErrInvalidPath, err))
+		return nil, nil, wrapIOError("read", relativePath, fmt.Errorf("%w: %v", ErrInvalidPath, err))
 	}
 	logger.WithFields(map[string]any{
 		"relativePath": relativePath,
@@ -42,7 +49,7 @@ func (r *FileReader) ReadFile(relativePath string) (*DocumentFile, error) {
 	if info, statErr := os.Stat(absPath); statErr == nil && info.Size() > maxDocumentFileBytes {
 		logger.WithFields(map[string]any{"absPath": absPath, "size": info.Size()}).
 			Error("document file exceeds size limit")
-		return nil, wrapIOError("read", relativePath,
+		return nil, nil, wrapIOError("read", relativePath,
 			fmt.Errorf("%w: file too large (%d bytes)", ErrCorrupted, info.Size()))
 	}
 
@@ -51,10 +58,10 @@ func (r *FileReader) ReadFile(relativePath string) (*DocumentFile, error) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			logger.WithField("absPath", absPath).Warn("document file not found")
-			return nil, wrapIOError("read", relativePath, ErrNotFound)
+			return nil, nil, wrapIOError("read", relativePath, ErrNotFound)
 		}
 		logger.WithError(err).WithField("absPath", absPath).Error("failed to read document file from disk")
-		return nil, wrapIOError("read", relativePath, err)
+		return nil, nil, wrapIOError("read", relativePath, err)
 	}
 	logger.WithFields(map[string]any{
 		"absPath":  absPath,
@@ -66,7 +73,7 @@ func (r *FileReader) ReadFile(relativePath string) (*DocumentFile, error) {
 	if len(data) > maxDocumentFileBytes {
 		logger.WithFields(map[string]any{"absPath": absPath, "size": len(data)}).
 			Error("document file exceeds size limit")
-		return nil, wrapIOError("read", relativePath,
+		return nil, nil, wrapIOError("read", relativePath,
 			fmt.Errorf("%w: file too large (%d bytes)", ErrCorrupted, len(data)))
 	}
 
@@ -74,7 +81,7 @@ func (r *FileReader) ReadFile(relativePath string) (*DocumentFile, error) {
 	doc, err := FromJSON(data)
 	if err != nil {
 		logger.WithError(err).WithField("relativePath", relativePath).Error("failed to parse document JSON")
-		return nil, wrapIOError("read", relativePath, fmt.Errorf("%w: %v", ErrCorrupted, err))
+		return nil, nil, wrapIOError("read", relativePath, fmt.Errorf("%w: %v", ErrCorrupted, err))
 	}
 
 	logger.WithFields(map[string]any{
@@ -83,7 +90,7 @@ func (r *FileReader) ReadFile(relativePath string) (*DocumentFile, error) {
 		"blocksCount":  len(doc.Blocks),
 	}).Debug("document parsed successfully")
 
-	return doc, nil
+	return doc, data, nil
 }
 
 func (r *FileReader) FileExists(relativePath string) (bool, error) {
@@ -163,6 +170,23 @@ func (w *FileWriter) UpdateFile(relativePath string, updateFn func(*DocumentFile
 	return w.WriteFile(relativePath, doc)
 }
 
+// SetArchived persists the archive state in the document file without touching
+// meta.updated, and returns the file as written.
+func (w *FileWriter) SetArchived(relativePath string, archived bool) (*DocumentFile, error) {
+	doc, err := NewFileReader(w.vault).ReadFile(relativePath)
+	if err != nil {
+		return nil, err
+	}
+	if doc.Meta.Archived == archived {
+		return doc, nil
+	}
+	doc.Meta.Archived = archived
+	if err := w.WriteFile(relativePath, doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
 func (w *FileWriter) DeleteFile(relativePath string) error {
 	absPath, err := w.vault.DocumentPath(relativePath)
 	if err != nil {
@@ -182,6 +206,12 @@ func (w *FileWriter) DeleteFile(relativePath string) error {
 	}
 
 	return nil
+}
+
+// IsDocumentFileName reports whether name is a document file name. Atomic-write
+// temp files and .project.json never match.
+func IsDocumentFileName(name string) bool {
+	return strings.HasPrefix(name, "doc-") && strings.HasSuffix(name, ".json")
 }
 
 type FileLister struct {
@@ -219,7 +249,7 @@ func (l *FileLister) ListFiles(projectAlias string) ([]string, error) {
 		}
 
 		name := entry.Name()
-		if strings.HasPrefix(name, "doc-") && strings.HasSuffix(name, ".json") {
+		if IsDocumentFileName(name) {
 			relativePath := path.Join("projects", projectAlias, name)
 			paths = append(paths, relativePath)
 		}
@@ -248,7 +278,7 @@ func (l *FileLister) ListFilesRecursive() ([]string, error) {
 
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	tmpFile, err := os.CreateTemp(dir, ".tmp-doc-*.json")
+	tmpFile, err := os.CreateTemp(dir, ".tmp-doc-*.tmp")
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
