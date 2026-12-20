@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -473,4 +475,33 @@ func TestImagePasteWorkflow(t *testing.T) {
 	}
 
 	t.Log("SUCCESS: Both image pastes completed without FK constraint errors")
+}
+
+func TestOpenDB_RestrictsFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permission bits do not apply on Windows")
+	}
+	path := filepath.Join(t.TempDir(), "yanta.db")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatalf("seed db file: %v", err)
+	}
+
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatalf("OpenDB: %v", err)
+	}
+	defer db.Close()
+
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		info, err := os.Stat(p)
+		if os.IsNotExist(err) && p != path {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode = %o, want 600", filepath.Base(p), info.Mode().Perm())
+		}
+	}
 }
