@@ -81,7 +81,25 @@ describe("computeContentHash", () => {
 
 	it("should handle empty blocks array", () => {
 		expect(() => computeContentHash([])).not.toThrow();
-		expect(computeContentHash([])).toBe("[]");
+		expect(computeContentHash([])).toBe(computeContentHash([]));
+	});
+
+	it("returns a short digest for a large document and tracks a one-character edit", () => {
+		const paragraph = (text: string) => ({
+			id: "p",
+			type: "paragraph",
+			props: {},
+			content: [{ type: "text", text, styles: {} }],
+			children: [],
+		});
+		const line = "x".repeat(1000);
+		const doc = Array.from({ length: 1000 }, () => paragraph(line)) as unknown as BlockNoteBlock[];
+		const edited = [...doc];
+		edited[500] = paragraph(`${line.slice(0, 500)}y${line.slice(501)}`) as unknown as BlockNoteBlock;
+
+		const hash = computeContentHash(doc);
+		expect(hash.length).toBeLessThan(32);
+		expect(computeContentHash(edited)).not.toBe(hash);
 	});
 
 	it("should handle nested children", () => {
@@ -104,9 +122,11 @@ describe("computeContentHash", () => {
 		] as unknown as BlockNoteBlock[];
 
 		const hash = computeContentHash(blocks);
-		expect(hash).toContain("Parent");
-		expect(hash).toContain("Child");
-		expect(hash).not.toContain('"id"');
+		const editedChild = structuredClone(blocks) as unknown as {
+			children: { content: { text: string }[] }[];
+		}[];
+		editedChild[0].children[0].content[0].text = "Child!";
+		expect(computeContentHash(editedChild as unknown as BlockNoteBlock[])).not.toBe(hash);
 	});
 
 	it("should produce same hash when only IDs differ in nested blocks", () => {
