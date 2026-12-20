@@ -3,6 +3,7 @@ package document
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"yanta/internal/blocktype"
@@ -43,20 +44,20 @@ func (m *MarkdownConverter) generateFrontmatter(meta *DocumentMeta) string {
 	var lines []string
 
 	lines = append(lines, "---")
-	lines = append(lines, fmt.Sprintf("title: %s", meta.Title))
-	lines = append(lines, fmt.Sprintf("project: %s", meta.Project))
+	lines = append(lines, "title: "+strconv.Quote(meta.Title))
+	lines = append(lines, "project: "+strconv.Quote(meta.Project))
 
 	if len(meta.Tags) > 0 {
 		lines = append(lines, "tags:")
 		for _, tag := range meta.Tags {
-			lines = append(lines, fmt.Sprintf("  - %s", tag))
+			lines = append(lines, "  - "+strconv.Quote(tag))
 		}
 	}
 
 	if len(meta.Aliases) > 0 {
 		lines = append(lines, "aliases:")
 		for _, alias := range meta.Aliases {
-			lines = append(lines, fmt.Sprintf("  - %s", alias))
+			lines = append(lines, "  - "+strconv.Quote(alias))
 		}
 	}
 

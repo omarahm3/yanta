@@ -2,8 +2,12 @@ package document
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestMarkdownConverter_Canvas(t *testing.T) {
@@ -505,8 +509,8 @@ func TestYAMLFrontmatter(t *testing.T) {
 	doc := &DocumentFile{
 		Meta: DocumentMeta{
 			Project: "@test",
-			Title:   "Test Document",
-			Tags:    []string{"test", "documentation"},
+			Title:   "Plan: Q3 #draft",
+			Tags:    []string{"a", "b"},
 			Aliases: []string{"test-doc", "doc1"},
 			Created: created,
 			Updated: updated,
@@ -527,49 +531,37 @@ func TestYAMLFrontmatter(t *testing.T) {
 		t.Fatalf("ToMarkdown() error: %v", err)
 	}
 
-	// Check frontmatter delimiters
-	if !contains(markdown, "---") {
-		t.Error("Expected YAML frontmatter delimiters")
+	parts := strings.SplitN(markdown, "---\n", 3)
+	if len(parts) != 3 || parts[0] != "" {
+		t.Fatalf("expected frontmatter delimited by ---, got %q", markdown)
 	}
 
-	// Check title
-	if !contains(markdown, "title: Test Document") {
-		t.Error("Expected title in frontmatter")
+	var fm struct {
+		Title   string    `yaml:"title"`
+		Project string    `yaml:"project"`
+		Tags    []string  `yaml:"tags"`
+		Aliases []string  `yaml:"aliases"`
+		Created time.Time `yaml:"created"`
+		Updated time.Time `yaml:"updated"`
+	}
+	if err := yaml.Unmarshal([]byte(parts[1]), &fm); err != nil {
+		t.Fatalf("frontmatter is not valid YAML: %v\n%s", err, parts[1])
 	}
 
-	// Check project
-	if !contains(markdown, "project: @test") {
-		t.Error("Expected project in frontmatter")
+	if fm.Title != "Plan: Q3 #draft" {
+		t.Errorf("title = %q", fm.Title)
 	}
-
-	// Check tags
-	if !contains(markdown, "tags:") {
-		t.Error("Expected tags in frontmatter")
+	if fm.Project != "@test" {
+		t.Errorf("project = %q", fm.Project)
 	}
-	if !contains(markdown, "  - test") {
-		t.Error("Expected tag 'test' in frontmatter")
+	if !slices.Equal(fm.Tags, []string{"a", "b"}) {
+		t.Errorf("tags = %v", fm.Tags)
 	}
-	if !contains(markdown, "  - documentation") {
-		t.Error("Expected tag 'documentation' in frontmatter")
+	if !slices.Equal(fm.Aliases, []string{"test-doc", "doc1"}) {
+		t.Errorf("aliases = %v", fm.Aliases)
 	}
-
-	// Check aliases
-	if !contains(markdown, "aliases:") {
-		t.Error("Expected aliases in frontmatter")
-	}
-	if !contains(markdown, "  - test-doc") {
-		t.Error("Expected alias 'test-doc' in frontmatter")
-	}
-	if !contains(markdown, "  - doc1") {
-		t.Error("Expected alias 'doc1' in frontmatter")
-	}
-
-	// Check timestamps
-	if !contains(markdown, "created: 2024-01-15T10:30:00Z") {
-		t.Error("Expected created timestamp in frontmatter")
-	}
-	if !contains(markdown, "updated: 2024-01-16T14:45:00Z") {
-		t.Error("Expected updated timestamp in frontmatter")
+	if !fm.Created.Equal(created) || !fm.Updated.Equal(updated) {
+		t.Errorf("created/updated = %v/%v", fm.Created, fm.Updated)
 	}
 }
 
@@ -801,7 +793,7 @@ func TestMarkdownConverter_EmptyDocument(t *testing.T) {
 		t.Error("Expected non-empty markdown (should have frontmatter)")
 	}
 
-	if !contains(markdown, "title: Empty Doc") {
+	if !contains(markdown, `title: "Empty Doc"`) {
 		t.Error("Expected frontmatter with title")
 	}
 
@@ -1128,8 +1120,8 @@ func TestMarkdownConverter_FrontmatterEdgeCases(t *testing.T) {
 				Updated: updated,
 			},
 			want: []string{
-				"title: Simple",
-				"project: @test",
+				`title: "Simple"`,
+				`project: "@test"`,
 				"created:",
 				"updated:",
 			},
@@ -1146,9 +1138,9 @@ func TestMarkdownConverter_FrontmatterEdgeCases(t *testing.T) {
 			},
 			want: []string{
 				"tags:",
-				"  - tag1",
+				`  - "tag1"`,
 				"aliases:",
-				"  - alias1",
+				`  - "alias1"`,
 			},
 		},
 		{
@@ -1162,11 +1154,11 @@ func TestMarkdownConverter_FrontmatterEdgeCases(t *testing.T) {
 				Updated: updated,
 			},
 			want: []string{
-				"  - tag1",
-				"  - tag2",
-				"  - tag3",
-				"  - alias1",
-				"  - alias2",
+				`  - "tag1"`,
+				`  - "tag2"`,
+				`  - "tag3"`,
+				`  - "alias1"`,
+				`  - "alias2"`,
 			},
 		},
 	}
