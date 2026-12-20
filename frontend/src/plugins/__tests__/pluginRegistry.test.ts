@@ -265,6 +265,35 @@ export function setup(api) {
 		expect(runtime?.isActive).toBe(true);
 	});
 
+	it("never reads or imports the entrypoint of a disabled installed plugin", async () => {
+		listInstalledMock.mockResolvedValueOnce([
+			{
+				manifest: {
+					ID: "external.disabled",
+					Name: "External Disabled",
+					Version: "1.0.0",
+					APIVersion: "1",
+					Entry: "main.js",
+					Capabilities: ["commands"],
+					Description: "",
+					Author: "",
+					Homepage: "",
+				},
+				path: "/plugins/external.disabled",
+				source: "local",
+				enabled: false,
+				status: "ok",
+				canExecute: true,
+			},
+		]);
+
+		await registerInstalledPlugins();
+		await loadEnabledPlugins();
+
+		expect(readPluginEntrypointMock).not.toHaveBeenCalled();
+		expect(listPlugins().find((item) => item.manifest.id === "external.disabled")).toBeUndefined();
+	});
+
 	it("blocks a register call for a capability the manifest did not declare", async () => {
 		registerPlugin({
 			manifest: {
