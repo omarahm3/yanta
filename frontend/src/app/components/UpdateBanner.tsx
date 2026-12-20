@@ -1,6 +1,5 @@
 import type React from "react";
 import { useCallback } from "react";
-import { useEscapeHandler } from "../../shared/hooks/useEscapeHandler";
 import { useUpdateCheck } from "../../shared/hooks/useUpdateCheck";
 import { Button } from "../../shared/ui";
 import { BackendLogger } from "../../shared/utils/backendLogger";
@@ -23,13 +22,6 @@ export const UpdateBanner: React.FC = () => {
 			BackendLogger.error("Failed to open release URL:", result.error);
 		}
 	}, [updateInfo]);
-
-	// Escape dismisses the prompt for keyboard-first users.
-	useEscapeHandler({
-		when: showPrompt,
-		onEscape: dismiss,
-		skipWhenDialogOpen: true,
-	});
 
 	if (!showPrompt || !updateInfo) return null;
 

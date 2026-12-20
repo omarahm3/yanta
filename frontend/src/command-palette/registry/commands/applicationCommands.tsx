@@ -10,6 +10,7 @@ import {
 	ZoomIn,
 	ZoomOut,
 } from "lucide-react";
+import { ShowQuickCapture } from "../../../../bindings/yanta/internal/window/service";
 import { useGlobalSearchStore } from "../../../global-search/globalSearch.store";
 import { useSearchIndexStore } from "../../../search-index/searchIndex.store";
 import { usePreferencesStore } from "../../../shared/stores/preferences.store";
@@ -36,7 +37,7 @@ export function registerApplicationCommands(
 			group: "Application",
 			keywords: ["quick", "capture", "note", "notebook", "entry"],
 			action: () => {
-				onNavigate("quick-capture");
+				void ShowQuickCapture();
 				handleClose();
 			},
 		},

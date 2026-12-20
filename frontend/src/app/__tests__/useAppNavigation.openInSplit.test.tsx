@@ -1,12 +1,18 @@
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PaneLayoutProvider, usePaneLayout } from "../../pane";
 import { findPane, getLeafPaths, getLeaves } from "../../pane/utils/paneLayoutUtils";
+import { ToastProvider } from "../../shared/ui";
 import { useAppNavigation } from "../useAppNavigation";
 
 function renderNav() {
 	return renderHook(() => ({ nav: useAppNavigation(), pane: usePaneLayout() }), {
-		wrapper: PaneLayoutProvider,
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<ToastProvider>
+				<PaneLayoutProvider>{children}</PaneLayoutProvider>
+			</ToastProvider>
+		),
 	});
 }
 

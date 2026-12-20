@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { usePreferencesStore } from "@/shared/stores/preferences.store";
 import { registerBuiltInPlugins } from "./bootstrap";
-import { installPluginHost } from "./pluginHost";
 import { loadEnabledPlugins, registerInstalledPlugins } from "./registry";
 
 export function PluginBootstrap() {
@@ -9,7 +8,6 @@ export function PluginBootstrap() {
 	const hasStartedRef = useRef(false);
 
 	useEffect(() => {
-		installPluginHost();
 		registerBuiltInPlugins();
 	}, []);
 
@@ -17,6 +15,8 @@ export function PluginBootstrap() {
 		if (isLoadingPreferences || hasStartedRef.current) return;
 		hasStartedRef.current = true;
 		void (async () => {
+			const { installPluginHost } = await import("./pluginHost");
+			installPluginHost();
 			await registerInstalledPlugins();
 			await loadEnabledPlugins();
 		})();

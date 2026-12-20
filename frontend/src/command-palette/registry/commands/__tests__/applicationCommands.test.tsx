@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import { ShowQuickCapture } from "../../../../../bindings/yanta/internal/window/service";
 import { useGlobalSearchStore } from "../../../../global-search/globalSearch.store";
 import { useSearchIndexStore } from "../../../../search-index/searchIndex.store";
 import { usePreferencesStore } from "../../../../shared/stores/preferences.store";
 import { useScaleStore } from "../../../../shared/stores/scale.store";
 import type { CommandRegistry, CommandRegistryContext } from "../../types";
 import { registerApplicationCommands } from "../applicationCommands";
+
+vi.mock("../../../../../bindings/yanta/internal/window/service", () => ({
+	ShowQuickCapture: vi.fn(() => Promise.resolve()),
+}));
 
 vi.mock("../../../../global-search/globalSearch.store", () => ({
 	useGlobalSearchStore: { getState: vi.fn() },
@@ -58,7 +63,7 @@ const getCommands = (registry: CommandRegistry) => {
 };
 
 describe("registerApplicationCommands", () => {
-	it("registers a Quick Capture command that navigates to quick-capture", () => {
+	it("registers a Quick Capture command that opens the Quick Capture window", () => {
 		const registry = createMockRegistry();
 		const ctx = createMockCtx();
 
@@ -71,7 +76,8 @@ describe("registerApplicationCommands", () => {
 
 		qcCommand?.action();
 
-		expect(ctx.onNavigate).toHaveBeenCalledWith("quick-capture");
+		expect(ShowQuickCapture).toHaveBeenCalledTimes(1);
+		expect(ctx.onNavigate).not.toHaveBeenCalled();
 		expect(ctx.handleClose).toHaveBeenCalled();
 	});
 

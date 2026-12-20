@@ -1,17 +1,16 @@
 import React, { lazy, Suspense, useMemo } from "react";
 import { Dashboard } from "../dashboard";
-import { PaneLayoutView } from "../pane";
-import type { NavigationState, PageName } from "../shared/types";
-import { LoadingSpinner } from "../shared/ui";
+import { isKnownPage, type NavigationState, type PageName } from "../shared/types";
+import { LoadingSpinner } from "../shared/ui/LoadingSpinner";
 
 const PageLoader = () => <LoadingSpinner message="Loading..." />;
 
 // Lazy load routes for code splitting
 const Journal = lazy(() => import("../journal").then((m) => ({ default: m.Journal })));
-const Projects = lazy(() => import("../project").then((m) => ({ default: m.Projects })));
-const QuickCapture = lazy(() =>
-	import("../quick-capture").then((m) => ({ default: m.QuickCapture })),
+const PaneLayoutView = lazy(() =>
+	import("../pane/components/PaneLayoutView").then((m) => ({ default: m.PaneLayoutView })),
 );
+const Projects = lazy(() => import("../project").then((m) => ({ default: m.Projects })));
 const Search = lazy(() => import("../search").then((m) => ({ default: m.Search })));
 const Settings = lazy(() => import("../settings").then((m) => ({ default: m.Settings })));
 const Test = lazy(() => import("./test/Test").then((m) => ({ default: m.Test })));
@@ -85,20 +84,8 @@ export const Router: React.FC<RouterProps> = ({
 			{page === "settings" && <Settings {...commonPageProps} />}
 			{page === "search" && <Search {...commonPageProps} />}
 			{page === "test" && import.meta.env.DEV && <Test {...commonPageProps} />}
-			{page === "quick-capture" && <QuickCapture />}
 			{page === "journal" && <Journal {...journalProps} />}
-			{!knownPages.has(page) && <Dashboard {...dashboardPropsWithNav} />}
+			{!isKnownPage(page) && <Dashboard {...dashboardPropsWithNav} />}
 		</Suspense>
 	);
 };
-
-const knownPages = new Set<PageName>([
-	"dashboard",
-	"document",
-	"projects",
-	"settings",
-	"search",
-	"test",
-	"quick-capture",
-	"journal",
-]);
