@@ -8,8 +8,14 @@ import {
 export type GlobalCommandPaletteProps = UseGlobalCommandPaletteProps;
 
 export const GlobalCommandPalette: React.FC<GlobalCommandPaletteProps> = (props) => {
-	const { isOpen, handleClose, handleCommandSelect, sortedCommands, recentCommands } =
-		useGlobalCommandPalette(props);
+	const {
+		isOpen,
+		handleClose,
+		handleCommandSelect,
+		sortedCommands,
+		recentCommands,
+		onSearchChange,
+	} = useGlobalCommandPalette(props);
 
 	return (
 		<CommandPalette
@@ -18,6 +24,7 @@ export const GlobalCommandPalette: React.FC<GlobalCommandPaletteProps> = (props)
 			onCommandSelect={handleCommandSelect}
 			commands={sortedCommands}
 			recentCommands={recentCommands}
+			onSearchChange={onSearchChange}
 			placeholder="Type a command or search documents..."
 		/>
 	);
