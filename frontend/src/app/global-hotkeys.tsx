@@ -8,6 +8,7 @@ import { useHotkey } from "../hotkeys";
 import { useProjectContext } from "../project";
 import { ProjectSwitcher, useProjectSwitcherStore } from "../project-switcher";
 import { useNotification } from "../shared/hooks";
+import { useDialogStore } from "../shared/stores/dialog.store";
 import { useSyncStore } from "../shared/stores/sync.store";
 import { SyncToast } from "../shared/ui";
 import { useAppGlobalEffects } from "./hooks";
@@ -140,6 +141,7 @@ const GlobalCommandHotkey = () => {
 	// Mouse buttons 3/4 (back/forward on multi-button mice).
 	useEffect(() => {
 		const handleMouseUp = (e: MouseEvent) => {
+			if (useDialogStore.getState().openCount > 0) return;
 			if (e.button === 3) {
 				e.preventDefault();
 				nav.goBack();

@@ -1,5 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useDialogStore } from "../../shared/stores/dialog.store";
 import { useLeaderKeys } from "./useLeaderKeys";
 
 function press(key: string, init: KeyboardEventInit = {}) {
@@ -11,6 +12,22 @@ function press(key: string, init: KeyboardEventInit = {}) {
 describe("useLeaderKeys", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+		useDialogStore.getState().reset();
+	});
+
+	it("does not navigate while a dialog is open", () => {
+		const onNavigate = vi.fn();
+		renderHook(() => useLeaderKeys({ onNavigate }));
+
+		useDialogStore.getState().openDialog();
+		press("g");
+		press("j");
+		expect(onNavigate).not.toHaveBeenCalled();
+
+		useDialogStore.getState().reset();
+		press("g");
+		press("j");
+		expect(onNavigate).toHaveBeenCalledWith("journal");
 	});
 
 	it("navigates with g→d to documents", () => {
