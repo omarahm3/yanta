@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -56,23 +57,24 @@ func (s *Store) addLinks(ctx context.Context, q queryer, docPath string, links [
 		return nil
 	}
 
-	placeholders := make([]string, len(links))
-	args := make([]any, 0, len(links)*3)
+	for chunk := range slices.Chunk(links, 500) {
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)*3)
 
-	for i, link := range links {
-		placeholders[i] = "(?, ?, ?)"
-		args = append(args, docPath, link.URL, link.Host)
-	}
+		for i, link := range chunk {
+			placeholders[i] = "(?, ?, ?)"
+			args = append(args, docPath, link.URL, link.Host)
+		}
 
-	query := fmt.Sprintf(`
-		INSERT INTO doc_link (path, url, host)
-		VALUES %s
-		ON CONFLICT (path, url) DO NOTHING
-	`, strings.Join(placeholders, ", "))
+		query := fmt.Sprintf(`
+			INSERT INTO doc_link (path, url, host)
+			VALUES %s
+			ON CONFLICT (path, url) DO NOTHING
+		`, strings.Join(placeholders, ", "))
 
-	_, err := q.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("inserting links: %w", err)
+		if _, err := q.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("inserting links: %w", err)
+		}
 	}
 
 	return nil
