@@ -25,7 +25,6 @@ import (
 	"yanta/internal/events"
 	"yanta/internal/export"
 	"yanta/internal/git"
-	"yanta/internal/hotkeys"
 	"yanta/internal/indexer"
 	"yanta/internal/journal"
 	"yanta/internal/link"
@@ -51,10 +50,9 @@ type App struct {
 
 	DBPath string
 
-	hotkeyManager *hotkeys.Manager
-	syncManager   *git.SyncManager
-	eventBus      *events.EventBus
-	watcher       *indexer.Watcher
+	syncManager *git.SyncManager
+	eventBus    *events.EventBus
+	watcher     *indexer.Watcher
 
 	wailsApp   *application.App
 	mainWindow *application.WebviewWindow
@@ -65,6 +63,9 @@ type App struct {
 
 	quitRequested atomic.Bool
 	quitApproved  atomic.Bool
+
+	hotkeyMu          sync.Mutex
+	quickCaptureAccel string
 }
 
 type Config struct {
@@ -344,8 +345,18 @@ func (a *App) Startup(ctx context.Context) {
 	sessionType := os.Getenv("XDG_SESSION_TYPE")
 	logger.Debugf("XDG_SESSION_TYPE: %s", sessionType)
 
-	// Initialize hotkey manager
-	a.initHotkeyManager()
+	// The Wayland portal can wait on a user prompt; keep it off the startup path.
+	go func() {
+		if err := a.registerGlobalShortcuts(); err != nil {
+			logger.Errorf("failed to register global shortcuts: %v", err)
+			if a.eventBus != nil {
+				a.eventBus.Emit(events.ToastEvent, map[string]any{
+					"type":    "warning",
+					"message": fmt.Sprintf("Global shortcuts could not be registered: %v", err),
+				})
+			}
+		}
+	}()
 }
 
 func (a *App) BeforeClose() bool {
@@ -372,7 +383,7 @@ func (a *App) BeforeClose() bool {
 			err := a.notifier.SendNotification(notifications.NotificationOptions{
 				ID:    "yanta-background",
 				Title: "YANTA",
-				Body:  backgroundRecoveryMessage(runtime.GOOS),
+				Body:  backgroundRecoveryMessage,
 			})
 			if err != nil {
 				logger.Debugf("native background notification unavailable, falling back to toast: %v", err)
@@ -396,15 +407,9 @@ func (a *App) BeforeClose() bool {
 	return false
 }
 
-// backgroundRecoveryMessage returns the platform-appropriate hint shown when the
-// app hides to the background. Only Windows has a global restore hotkey; every
-// platform now has the system tray.
-func backgroundRecoveryMessage(goos string) string {
-	if goos == "windows" {
-		return "YANTA is running in the background. Press Ctrl+Shift+Y anywhere to restore, or click the system tray icon."
-	}
-	return "YANTA is running in the background. Click the system tray icon to restore."
-}
+// Relaunching is listed because Linux desktops without a tray host and
+// Wayland compositors that rebind the shortcut leave it as the only way back.
+const backgroundRecoveryMessage = "YANTA is running in the background. Press Ctrl+Shift+Y, click the system tray icon, or launch YANTA again to restore."
 
 // ShouldQuit gates every Wails quit path: the first call asks the frontend to
 // flush dirty editors and vetoes the quit, then quits for real once the
@@ -499,15 +504,6 @@ func (a *App) Shutdown() {
 			}
 			a.DB = nil
 		}
-
-		if a.hotkeyManager != nil {
-			logger.Debug("stopping hotkey manager...")
-			if err := a.hotkeyManager.Stop(); err != nil {
-				logger.Errorf("failed to stop hotkey manager: %v", err)
-			} else {
-				logger.Debug("hotkey manager stopped successfully")
-			}
-		}
 	}()
 
 	select {
@@ -521,43 +517,60 @@ func (a *App) Shutdown() {
 	os.Exit(0)
 }
 
-// initHotkeyManager initializes the global hotkey manager.
-func (a *App) initHotkeyManager() {
-	if runtime.GOOS != "windows" {
-		logger.Info("global hotkey registration is only supported on Windows")
-		return
-	}
+const restoreAccelerator = "ctrl+shift+y"
 
-	// Callbacks for hotkey actions
-	onQuickCapture := func() {
-		logger.Debug("Quick Capture hotkey triggered")
-		quickcapture.ShowWindow()
+func hotkeyAccelerator(mods []string, key string) string {
+	parts := make([]string, 0, len(mods)+1)
+	for _, m := range mods {
+		m = strings.ToLower(m)
+		if m == "win" {
+			m = "super"
+		}
+		parts = append(parts, m)
 	}
+	return strings.Join(append(parts, strings.ToLower(key)), "+")
+}
 
-	onRestore := func() {
+func (a *App) registerGlobalShortcuts() error {
+	if a.wailsApp == nil {
+		return fmt.Errorf("wails app not set")
+	}
+	if err := a.wailsApp.GlobalShortcut.Register(restoreAccelerator, func() {
 		logger.Debug("Restore hotkey triggered")
 		if a.mainWindow != nil {
 			a.mainWindow.Show()
 			a.mainWindow.Restore()
-			logger.Debug("window restored")
 		}
+	}); err != nil {
+		return err
 	}
-
-	// Create and start the manager
-	a.hotkeyManager = hotkeys.New(onQuickCapture, onRestore)
-	cfg := config.GetHotkeyConfig()
-	if err := a.hotkeyManager.Start(cfg); err != nil {
-		logger.Errorf("failed to start hotkey manager: %v", err)
-	}
+	return a.ReconfigureHotkeys(config.GetHotkeyConfig())
 }
 
-// ReconfigureHotkeys reconfigures the global hotkeys at runtime.
+// ReconfigureHotkeys swaps the Quick Capture global shortcut for cfg.
 // Called from system service when hotkey settings change.
 func (a *App) ReconfigureHotkeys(cfg config.HotkeyConfig) error {
-	if a.hotkeyManager == nil {
+	if a.wailsApp == nil {
+		return fmt.Errorf("wails app not set")
+	}
+	a.hotkeyMu.Lock()
+	defer a.hotkeyMu.Unlock()
+
+	if a.quickCaptureAccel != "" {
+		if err := a.wailsApp.GlobalShortcut.Unregister(a.quickCaptureAccel); err != nil {
+			return fmt.Errorf("unregister Quick Capture shortcut %s: %w", a.quickCaptureAccel, err)
+		}
+		a.quickCaptureAccel = ""
+	}
+	if !cfg.QuickCaptureEnabled {
 		return nil
 	}
-	return a.hotkeyManager.Reconfigure(cfg)
+	accel := hotkeyAccelerator(cfg.QuickCaptureModifiers, cfg.QuickCaptureKey)
+	if err := a.wailsApp.GlobalShortcut.Register(accel, quickcapture.ShowWindow); err != nil {
+		return err
+	}
+	a.quickCaptureAccel = accel
+	return nil
 }
 
 func (a *App) writeCrashReport(location string, panicValue any) {
