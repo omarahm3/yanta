@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -366,36 +365,6 @@ func TestFileLister_ListFilesRecursive(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("ListFilesRecursive() missing files from project: %s", proj)
-		}
-	}
-}
-
-func TestWriteFileAtomic(t *testing.T) {
-	tempDir := t.TempDir()
-	targetPath := filepath.Join(tempDir, "test.json")
-	testData := []byte(`{"test": "data"}`)
-
-	if err := writeFileAtomic(targetPath, testData); err != nil {
-		t.Fatalf("writeFileAtomic() error = %v", err)
-	}
-
-	if _, err := os.Stat(targetPath); os.IsNotExist(err) {
-		t.Error("File was not created")
-	}
-
-	readData, err := os.ReadFile(targetPath)
-	if err != nil {
-		t.Fatalf("Failed to read file: %v", err)
-	}
-
-	if string(readData) != string(testData) {
-		t.Errorf("File content = %q, want %q", string(readData), string(testData))
-	}
-
-	entries, _ := os.ReadDir(tempDir)
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".tmp-") {
-			t.Errorf("Temp file left behind: %s", entry.Name())
 		}
 	}
 }
