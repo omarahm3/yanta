@@ -11,7 +11,6 @@ export interface PaneLeaf {
 	type: "leaf";
 	id: string;
 	documentPath: string | null;
-	scrollPosition?: ScrollPosition;
 }
 
 export interface PaneSplit {

@@ -1,4 +1,4 @@
-import type { PaneNode, PaneSplit, ScrollPosition, SplitDirection } from "../types";
+import type { PaneNode, PaneSplit, SplitDirection } from "../types";
 import { MAX_PANES } from "../types";
 import { generatePaneId } from "./paneId";
 import { countLeaves, findPane } from "./paneTreeQueries";
@@ -131,21 +131,6 @@ export function openDocumentInPane(
 	return replaceNode(root, paneId, (node) => {
 		if (node.type !== "leaf") return node;
 		return { ...node, documentPath };
-	});
-}
-
-/**
- * Update the scroll position of a leaf node.
- * Returns a new tree (immutable).
- */
-export function updateScrollPosition(
-	root: PaneNode,
-	paneId: string,
-	scrollPosition: ScrollPosition,
-): PaneNode {
-	return replaceNode(root, paneId, (node) => {
-		if (node.type !== "leaf") return node;
-		return { ...node, scrollPosition };
 	});
 }
 

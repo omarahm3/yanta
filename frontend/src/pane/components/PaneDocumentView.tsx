@@ -11,8 +11,10 @@ import { useEscapeHandler } from "../../shared/hooks";
 import { useLatestRef } from "../../shared/hooks/useLatestRef";
 import type { NavigationState, PageName } from "../../shared/types";
 import { Button, LoadingSpinner } from "../../shared/ui";
-import { findPane, usePaneLayout } from "..";
+import { type ScrollPosition, usePaneLayout } from "..";
 import { PaneHeader } from "./PaneHeader";
+
+const scrollByPath = new Map<string, ScrollPosition>();
 
 export interface PaneDocumentViewProps {
 	paneId: string;
@@ -36,8 +38,7 @@ export const PaneDocumentView: React.FC<PaneDocumentViewProps> = React.memo(
 		});
 
 		const { timeouts } = useMergedConfig();
-		const { layout, updateScrollPosition, activePaneId } = usePaneLayout();
-		const layoutRef = useLatestRef(layout);
+		const { activePaneId } = usePaneLayout();
 		const suppressEscapeRef = useLatestRef(suppressEscape);
 
 		// On a canvas pane, Escape is layered (see useCanvasEscapeSequence): the 1st
@@ -72,15 +73,11 @@ export const PaneDocumentView: React.FC<PaneDocumentViewProps> = React.memo(
 		const scrollContainerRef = useRef<HTMLDivElement>(null);
 		const hasRestoredScrollRef = useRef(false);
 
-		// Debounced scroll handler — updates pane scroll position in layout state
 		const handleScroll = useCallback(() => {
 			const container = scrollContainerRef.current;
 			if (!container) return;
-			updateScrollPosition(paneId, {
-				top: container.scrollTop,
-				left: container.scrollLeft,
-			});
-		}, [paneId, updateScrollPosition]);
+			scrollByPath.set(documentPath, { top: container.scrollTop, left: container.scrollLeft });
+		}, [documentPath]);
 
 		useEffect(() => {
 			const container = scrollContainerRef.current;
@@ -108,10 +105,10 @@ export const PaneDocumentView: React.FC<PaneDocumentViewProps> = React.memo(
 			const container = scrollContainerRef.current;
 			if (!container) return;
 
-			const pane = findPane(layoutRef.current.root, paneId);
-			if (!pane || pane.type !== "leaf" || !pane.scrollPosition) return;
+			const saved = scrollByPath.get(documentPath);
+			if (!saved) return;
 
-			const { top, left } = pane.scrollPosition;
+			const { top, left } = saved;
 
 			// Wait for content to render before restoring scroll
 			const rafId = requestAnimationFrame(() => {
@@ -121,7 +118,7 @@ export const PaneDocumentView: React.FC<PaneDocumentViewProps> = React.memo(
 			});
 
 			return () => cancelAnimationFrame(rafId);
-		}, [controller.isLoading, paneId]);
+		}, [controller.isLoading, documentPath]);
 
 		// Reset scroll restoration flag when document changes
 		useEffect(() => {

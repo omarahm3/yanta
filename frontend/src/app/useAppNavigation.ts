@@ -86,7 +86,7 @@ export interface UseAppNavigationReturn {
  * registers shortcuts and composes UI.
  */
 export function useAppNavigation(): UseAppNavigationReturn {
-	const { loadAndRestoreLayout } = usePaneLayout();
+	const { loadAndRestoreLayout, splitAndOpenDocument } = usePaneLayout();
 	const [currentPage, setCurrentPage] = React.useState<PageName>(() => {
 		if (typeof window === "undefined") {
 			return "dashboard";
@@ -119,23 +119,24 @@ export function useAppNavigation(): UseAppNavigationReturn {
 
 	const onNavigateRaw = React.useCallback(
 		(page: PageName, state?: NavigationState) => {
+			const { openInSplit, ...navState } = state ?? {};
 			setCurrentPage(page);
-			if (state) {
-				setNavigationState(state);
-			} else {
-				setNavigationState({});
-			}
-			writePersistedNav(page, state);
-			if (page === "document" && state?.documentPath) {
-				const docPath = state.documentPath as string;
-				loadAndRestoreLayout(docPath);
+			setNavigationState(navState);
+			writePersistedNav(page, navState);
+			if (page === "document" && navState.documentPath) {
+				const docPath = navState.documentPath as string;
+				if (openInSplit) {
+					splitAndOpenDocument("horizontal", docPath);
+				} else {
+					loadAndRestoreLayout(docPath);
+				}
 			}
 			if (typeof window !== "undefined") {
 				const idx = useNavHistoryStore.getState().recordPush();
-				writeNavigationToUrl(page, state, idx);
+				writeNavigationToUrl(page, navState, idx);
 			}
 		},
-		[loadAndRestoreLayout],
+		[loadAndRestoreLayout, splitAndOpenDocument],
 	);
 
 	const {

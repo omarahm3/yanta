@@ -94,7 +94,6 @@ export const PaneContent: React.FC<PaneContentProps> = ({ paneId, documentPath }
 			const droppedDocumentPath = e.dataTransfer.getData(MIME_DOCUMENT_PATH);
 			if (droppedDocumentPath) {
 				openDocumentInPane(paneId, droppedDocumentPath);
-				setActivePane(paneId);
 				return;
 			}
 
