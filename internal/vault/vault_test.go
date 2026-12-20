@@ -8,10 +8,9 @@ import (
 )
 
 func TestNew(t *testing.T) {
-	// Create temp directory for testing
+	t.Chdir(t.TempDir())
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	tests := []struct {
 		name    string

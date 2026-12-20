@@ -13,8 +13,7 @@ import (
 
 func TestConfig_GitSync(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -91,8 +90,7 @@ func TestConfig_GitSync(t *testing.T) {
 
 func TestConfig_DataDirectory(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -130,8 +128,7 @@ func TestConfig_DataDirectory(t *testing.T) {
 
 func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	t.Run("env var overrides config file setting", func(t *testing.T) {
 		instance = nil
@@ -150,8 +147,7 @@ func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 
 		// Now set env var - it should take priority
 		envDir := filepath.Join(tempDir, "env-dir")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
-		defer cleanupEnv()
+		testenv.SetTestAppHome(t, envDir)
 
 		dataDir := GetDataDirectory()
 		assert.Equal(t, envDir, dataDir, "YANTA_HOME env var should override config file setting")
@@ -170,9 +166,7 @@ func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 		require.NoError(t, err)
 
 		// Ensure YANTA_HOME is not set
-		cleanupEnv := testenv.SetTestAppHome(t, "")
-		// Immediately restore - we want it unset
-		cleanupEnv()
+		testenv.SetTestAppHome(t, "")
 
 		dataDir := GetDataDirectory()
 		assert.Equal(t, configDir, dataDir, "Empty env var should fall back to config file setting")
@@ -197,8 +191,7 @@ func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 
 func TestConfig_AppRootDirectory(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 	oldHomeDir := os.Getenv("YANTA_HOME")
 	_ = os.Unsetenv("YANTA_HOME")
 	t.Cleanup(func() {
@@ -216,8 +209,7 @@ func TestConfig_AppRootDirectory(t *testing.T) {
 
 	t.Run("app root follows YANTA_HOME when set", func(t *testing.T) {
 		envDir := filepath.Join(tempDir, "isolated-dev")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
-		defer cleanupEnv()
+		testenv.SetTestAppHome(t, envDir)
 
 		root := GetAppRootDirectory()
 		assert.Equal(t, envDir, root)
@@ -226,8 +218,7 @@ func TestConfig_AppRootDirectory(t *testing.T) {
 
 func TestConfig_ExistingFields(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -251,8 +242,7 @@ func TestConfig_ExistingFields(t *testing.T) {
 
 func TestConfig_SidebarVisible(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -297,8 +287,7 @@ func TestConfig_SidebarVisible(t *testing.T) {
 
 func TestConfig_ShowFooterHints(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -343,8 +332,7 @@ func TestConfig_ShowFooterHints(t *testing.T) {
 
 func TestConfig_LinuxGraphicsMode(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -383,8 +371,7 @@ func newOnce() sync.Once {
 
 func TestConfig_FeatureFlags(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()

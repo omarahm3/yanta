@@ -9,8 +9,7 @@ import (
 
 func TestResolveEffectiveMode(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanupDataDir := testenv.SetTestAppHome(t, tempDir)
-	defer cleanupDataDir()
+	testenv.SetTestAppHome(t, tempDir)
 	clearAutoFallbackFlag()
 	defer clearAutoFallbackFlag()
 

@@ -75,8 +75,7 @@ func TestValidateTargetDirectory(t *testing.T) {
 	t.Run("same as current directory is rejected", func(t *testing.T) {
 		tempDir := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempDir)
-		defer cleanup()
+		testenv.SetTestHome(t, tempDir)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -167,8 +166,7 @@ func TestMigrateData(t *testing.T) {
 	t.Run("full migration flow", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -229,8 +227,7 @@ func TestCheckMigrationConflicts(t *testing.T) {
 	t.Run("no conflict when neither has vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -248,8 +245,7 @@ func TestCheckMigrationConflicts(t *testing.T) {
 	t.Run("no conflict when only local has vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -275,8 +271,7 @@ func TestCheckMigrationConflicts(t *testing.T) {
 	t.Run("no conflict when only target has vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -301,8 +296,7 @@ func TestCheckMigrationConflicts(t *testing.T) {
 	t.Run("conflict when both have vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -339,8 +333,7 @@ func TestCheckMigrationConflicts(t *testing.T) {
 	t.Run("vault stats populated correctly", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -469,8 +462,7 @@ func TestMigrationStrategies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tempHome := t.TempDir()
 			config.ResetForTesting()
-			cleanup := testenv.SetTestHome(t, tempHome)
-			defer cleanup()
+			testenv.SetTestHome(t, tempHome)
 
 			err := config.Init()
 			require.NoError(t, err)
@@ -537,8 +529,7 @@ func TestMigrateDataNoConflict(t *testing.T) {
 	t.Run("no conflict - only local has vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -568,8 +559,7 @@ func TestMigrateDataNoConflict(t *testing.T) {
 	t.Run("no conflict - only target has vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -595,8 +585,7 @@ func TestMigrateDataNoConflict(t *testing.T) {
 	t.Run("fresh vault - neither has vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -618,8 +607,7 @@ func TestDefaultStrategyBehavior(t *testing.T) {
 	t.Run("empty strategy defaults to use_remote", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
@@ -706,8 +694,7 @@ func TestRollback(t *testing.T) {
 	t.Run("rollback cleans up partial migration", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
-		cleanup := testenv.SetTestHome(t, tempHome)
-		defer cleanup()
+		testenv.SetTestHome(t, tempHome)
 
 		err := config.Init()
 		require.NoError(t, err)
