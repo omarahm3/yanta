@@ -7,14 +7,12 @@ import (
 	"syscall"
 )
 
-// processAlive reports whether a process with the given PID is currently
-// running. On Unix, os.FindProcess always succeeds, so we probe with signal 0
-// (the null signal): the kernel runs its permission and existence checks
-// without delivering anything.
-//
-// The result only refines an error message after a failed connection, so a
-// false positive (e.g. PID reused by an unrelated process) is harmless — it
-// simply falls through to the generic "cannot reach Yanta" message.
+// processAlive reports whether the discovery file's PID is a live process this
+// user owns. It gates the bridge before the bearer token is sent. On Unix,
+// os.FindProcess always succeeds, so we probe with signal 0 (the null signal):
+// the kernel runs its existence and permission checks without delivering
+// anything, and EPERM, meaning another user's process, also counts as not
+// alive. A PID reused by another of this user's processes still passes.
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
