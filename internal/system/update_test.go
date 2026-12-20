@@ -23,7 +23,10 @@ func TestCompareVersions(t *testing.T) {
 		{"1.2", "1.2.0", 0},
 		{"1.2.0", "1.2", 0},
 		{"v1.2.3", "1.2.3", 0},
-		{"1.2.3-beta", "1.2.3", 0},
+		{"1.2.3-beta", "1.2.3", -1},
+		{"1.2.3", "1.2.3-beta", 1},
+		{"1.2.3-beta", "1.2.3-rc1", 0},
+		{"1.2.3+build", "1.2.3", 0},
 		{"1.3.0-rc1", "1.2.9", 1},
 		// Malformed inputs compare equal so they never trigger a prompt.
 		{"1.-2.3", "1.0.0", 0},
@@ -102,6 +105,18 @@ func TestCheckForUpdate_DevBuildSkipped(t *testing.T) {
 		&http.Client{},
 		"http://127.0.0.1:0/never",
 		"dev",
+	)
+	require.NoError(t, err)
+	assert.False(t, info.Available)
+	assert.False(t, info.Checked)
+}
+
+func TestCheckForUpdate_NightlySkipped(t *testing.T) {
+	info, err := checkForUpdate(
+		context.Background(),
+		&http.Client{},
+		"http://127.0.0.1:0/never",
+		"0.0.0-nightly.20261220",
 	)
 	require.NoError(t, err)
 	assert.False(t, info.Available)
