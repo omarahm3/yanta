@@ -668,6 +668,8 @@ const ProjectsComponent: React.FC<ProjectsProps> = ({ onNavigate, onRegisterTogg
 				sidebarSections={sidebarSections}
 				currentPage="projects"
 				onRegisterToggleSidebar={onRegisterToggleSidebar}
+				hasSelection={Boolean(selectedProjectId)}
+				selectionArchived={archivedProjects.some((p) => p.id === selectedProjectId)}
 			>
 				<div className="min-w-0 w-full p-5">
 					<div className="mb-4 flex items-center justify-between gap-3">
