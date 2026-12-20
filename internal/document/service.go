@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -23,6 +22,7 @@ import (
 
 type Indexer interface {
 	IndexDocument(ctx context.Context, docPath string) error
+	IndexDocumentFile(ctx context.Context, docPath string, docFile *DocumentFile) error
 	ReindexDocument(ctx context.Context, docPath string) error
 	RemoveDocument(ctx context.Context, docPath string) error
 }
@@ -163,8 +163,11 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		return "", fmt.Errorf("unsupported document kind: %q", kind)
 	}
 
+	var existing *DocumentFile
+	var oldRaw []byte
 	if !isNew {
-		existing, err := s.fm.ReadFile(docPath)
+		var err error
+		existing, oldRaw, err = s.fm.ReadFileRaw(docPath)
 		if err != nil {
 			logger.WithError(err).WithField("path", docPath).Error("failed to read existing document")
 			return "", fmt.Errorf("reading existing document: %w", err)
@@ -177,6 +180,7 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		// constructors reset them to an empty slice, so without this every save
 		// silently wipes a document's aliases.
 		docFile.Meta.Aliases = existing.Meta.Aliases
+		docFile.Meta.Archived = existing.Meta.Archived
 
 		// Refuse to silently convert a document's kind on update — canvas and
 		// document files have incompatible payloads, and a flip would drop the
@@ -204,20 +208,15 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		}
 	}
 
-	// Snapshot the on-disk bytes before overwriting so a failed index step can
-	// restore the exact previous content instead of destroying an existing
-	// document (files are the source of truth; an index error is transient).
-	var oldRaw []byte
+	// oldRaw snapshots the on-disk bytes so a failed index step can restore the
+	// exact previous content instead of destroying an existing document (files
+	// are the source of truth; an index error is transient).
 	var docAbsPath string
 	if !isNew {
 		var err error
 		docAbsPath, err = s.vault.DocumentPath(docPath)
 		if err != nil {
 			return "", fmt.Errorf("resolving document path: %w", err)
-		}
-		oldRaw, err = os.ReadFile(docAbsPath)
-		if err != nil {
-			return "", fmt.Errorf("reading existing document bytes: %w", err)
 		}
 	}
 
@@ -226,15 +225,17 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		return "", fmt.Errorf("writing document file: %w", err)
 	}
 
-	s.noteAppWrite(ctx, docPath)
+	s.noteAppWrite(docPath, docFile)
 
-	if err := s.indexer.IndexDocument(ctx, docPath); err != nil {
+	if err := s.indexer.IndexDocumentFile(ctx, docPath, docFile); err != nil {
 		logger.WithError(err).WithField("path", docPath).Error("failed to index document")
 		if isNew {
 			_ = s.fm.DeleteFile(docPath)
 		} else {
 			if rerr := writeFileAtomic(docAbsPath, oldRaw); rerr != nil {
 				logger.WithError(rerr).WithField("path", docPath).Error("failed to restore previous document content after index failure")
+			} else {
+				s.noteAppWrite(docPath, existing)
 			}
 		}
 		return "", fmt.Errorf("indexing document: %w", err)
@@ -269,19 +270,29 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 	return docPath, nil
 }
 
-// noteAppWrite tells the watcher the content just written so its debounced
-// filesystem event is recognized as a self-write, not an external change. The
-// hash is read back from disk so it matches what the watcher computes.
-func (s *Service) noteAppWrite(ctx context.Context, docPath string) {
+// noteAppWrite tells the watcher the content now on disk so its debounced
+// filesystem event is recognized as a self-write, not an external change.
+// docFile must be the normalized file WriteFile serialized (or the file parsed
+// from the restored bytes), so its hash matches what the watcher computes.
+func (s *Service) noteAppWrite(docPath string, docFile *DocumentFile) {
 	if s.watcher == nil {
 		return
 	}
-	writtenHash, err := s.GetDocumentHash(ctx, docPath)
+	s.watcher.NoteAppWrite(docPath, ComputeFileHash(docFile))
+}
+
+// setArchivedFlag persists a document's archive state in its file, the source
+// of truth the indexer derives doc.deleted_at from.
+func (s *Service) setArchivedFlag(docPath string, archived bool) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	docFile, err := s.fm.SetArchived(docPath, archived)
 	if err != nil {
-		logger.WithError(err).WithField("path", docPath).Warn("failed to hash written document for watcher reconciliation")
-		return
+		return fmt.Errorf("writing archive flag: %w", err)
 	}
-	s.watcher.NoteAppWrite(docPath, writtenHash)
+	s.noteAppWrite(docPath, docFile)
+	return nil
 }
 
 func (s *Service) GetDocumentHash(ctx context.Context, path string) (string, error) {
@@ -516,6 +527,10 @@ func (s *Service) SoftDelete(ctx context.Context, path string) error {
 		return fmt.Errorf("getting document: %w", err)
 	}
 
+	if err := s.setArchivedFlag(path, true); err != nil {
+		return err
+	}
+
 	if err := s.store.SoftDelete(ctx, path); err != nil {
 		logger.WithError(err).WithField("path", path).Error("failed to soft delete document")
 		return fmt.Errorf("soft deleting document: %w", err)
@@ -556,6 +571,10 @@ func (s *Service) Restore(ctx context.Context, path string) error {
 		return fmt.Errorf("document not found or not deleted: %s", path)
 	}
 
+	if err := s.setArchivedFlag(path, false); err != nil {
+		return err
+	}
+
 	if err := s.store.Restore(ctx, path); err != nil {
 		logger.WithError(err).WithField("path", path).Error("failed to restore document")
 		return fmt.Errorf("restoring document: %w", err)
@@ -587,6 +606,20 @@ func (s *Service) SoftDeleteByProject(ctx context.Context, projectAlias string) 
 	projectAlias = strings.TrimSpace(projectAlias)
 	if err := project.ValidateAlias(projectAlias); err != nil {
 		return fmt.Errorf("invalid project_alias: %w", err)
+	}
+
+	docs, err := s.store.Get(ctx, &GetFilters{ProjectAlias: &projectAlias})
+	if err != nil {
+		return fmt.Errorf("listing project documents: %w", err)
+	}
+	for _, doc := range docs {
+		if err := s.setArchivedFlag(doc.Path, true); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				logger.WithField("path", doc.Path).Warn("document file missing; archiving row only, the next scan prunes it")
+				continue
+			}
+			return fmt.Errorf("archiving %s: %w", doc.Path, err)
+		}
 	}
 
 	if err := s.store.SoftDeleteByProject(ctx, projectAlias); err != nil {
@@ -809,7 +842,7 @@ func (s *Service) MoveToProject(ctx context.Context, docPath string, targetAlias
 	if err := s.fm.WriteFile(newPath, docFile); err != nil {
 		return "", fmt.Errorf("writing document: %w", err)
 	}
-	s.noteAppWrite(ctx, newPath)
+	s.noteAppWrite(newPath, docFile)
 
 	// The new path is indexed before the old row is dropped so its asset links
 	// never reach zero; any failure from here on leaves a duplicate, not a loss.
