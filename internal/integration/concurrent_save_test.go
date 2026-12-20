@@ -50,7 +50,7 @@ func TestConcurrentSaveRaceCondition(t *testing.T) {
 		SyncManager: git.NewMockSyncManager(),
 	})
 
-	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus())
+	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	ctx := context.Background()
 
@@ -139,7 +139,7 @@ func TestConcurrentSaveWithAssetUpload(t *testing.T) {
 		SyncManager: git.NewMockSyncManager(),
 	})
 
-	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus())
+	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	ctx := context.Background()
 
@@ -253,7 +253,7 @@ func TestSaveSerializationWithMutex(t *testing.T) {
 		},
 	}
 
-	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus())
+	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	ctx := context.Background()
 

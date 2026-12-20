@@ -56,16 +56,17 @@ func newTestMCPVault(t *testing.T) *testMCPVault {
 
 	projectCache := project.NewCache(projectStore)
 	projectService := project.NewService(database, projectStore, projectCache, v, nil, bus)
+	documentService := document.NewService(database, documentStore, v, idx, projectCache, bus, nil, git.NewOperationLock())
 	journalService := journal.NewService(v, bus, ftsStore)
-	journalService.SetIndexer(idx)
+	journalService.SetDocumentSaver(documentService)
 
 	m := &mcpVault{
-		documents:    document.NewService(database, documentStore, v, idx, projectCache, bus),
+		documents:    documentService,
 		search:       search.NewService(database, bus),
 		projects:     projectService,
 		projectCache: projectCache,
 		journal:      journalService,
-		tags:         tag.NewService(database, tagStore, document.NewFileManager(v), bus),
+		tags:         tag.NewService(database, tagStore, document.NewFileManager(v), documentService, bus),
 	}
 	_, err = projectService.Create(context.Background(), "Work", "@work", "", "")
 	require.NoError(t, err)

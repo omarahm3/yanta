@@ -7,6 +7,7 @@ import (
 
 	"yanta/internal/document"
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/project"
 
 	"github.com/google/uuid"
@@ -34,7 +35,7 @@ func TestDocumentSaveWithLinks(t *testing.T) {
 	ensureProjectDir(t, env, projectAlias)
 
 	projectCache := project.NewCache(project.NewStore(env.db))
-	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus())
+	docService := document.NewService(env.db, env.docStore, env.vault, env.indexer, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 	// Don't set context to avoid event emission in tests
 
 	t.Run("save new document with links", func(t *testing.T) {
