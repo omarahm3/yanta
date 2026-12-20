@@ -95,22 +95,12 @@ func New(cfg Config) (*App, error) {
 	}
 
 	var err error
-	a.DB, err = db.OpenDB(a.DBPath)
+	var quarantinedDB string
+	a.DB, quarantinedDB, err = db.OpenIndex(a.DBPath)
 	if err != nil {
 		return nil, err
 	}
 	logger.Debugf("database opened: %s", a.DBPath)
-
-	if err := db.RunMigrations(a.DB); err != nil {
-		return nil, err
-	}
-
-	logger.Debugf("migrations completed")
-
-	if err := db.IntegrityCheck(a.DB); err != nil {
-		logger.Errorf("database integrity check failed: %v", err)
-		return nil, err
-	}
 
 	v, err := vault.New(vault.Config{})
 	if err != nil {
@@ -126,6 +116,14 @@ func New(cfg Config) (*App, error) {
 
 	eventBus := events.NewEventBus()
 	a.eventBus = eventBus
+
+	if quarantinedDB != "" {
+		logger.Warnf("corrupt index database moved to %s; rebuilding from the vault", quarantinedDB)
+		eventBus.Emit(events.ToastEvent, map[string]any{
+			"type":    "warning",
+			"message": fmt.Sprintf("The search index was damaged and has been rebuilt from your notes. The old file was kept at %s.", quarantinedDB),
+		})
+	}
 
 	syncManager := git.NewSyncManager(a.DB)
 	syncManager.SetEmitter(toastEmitter{eventBus})
@@ -205,16 +203,20 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 
+	if err := idx.BackfillArchiveFlags(context.Background()); err != nil {
+		return nil, fmt.Errorf("persisting archive state to vault files: %w", err)
+	}
+
 	logger.Info("scanning vault for existing documents...")
 	corruptPaths, err := idx.ScanAndIndexVault(context.Background())
 	if err != nil {
 		logger.Errorf("failed to scan and index vault: %v", err)
 	}
 	if len(corruptPaths) > 0 {
-		logger.Warnf("%d corrupt vault file(s) skipped on load: %v", len(corruptPaths), corruptPaths)
+		logger.Warnf("%d vault file(s) or folder(s) skipped on load: %v", len(corruptPaths), corruptPaths)
 		eventBus.Emit(events.ToastEvent, map[string]any{
 			"type":    "warning",
-			"message": fmt.Sprintf("%d note file(s) could not be loaded (corrupt JSON) and were skipped. Check the logs for details.", len(corruptPaths)),
+			"message": fmt.Sprintf("%d vault file(s) or folder(s) could not be loaded and were skipped. Check the logs for details.", len(corruptPaths)),
 		})
 	}
 
