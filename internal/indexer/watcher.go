@@ -191,7 +191,10 @@ func (w *Watcher) watchNewDir(root string) error {
 			if d.Name() == "assets" {
 				return filepath.SkipDir
 			}
-			return w.watcher.Add(path)
+			if err := w.watcher.Add(path); err != nil {
+				w.handleError(fmt.Errorf("watching %s: %w", path, err))
+			}
+			return nil
 		}
 		if !isDocumentFile(path) && !isJournalFile(path) {
 			return nil
@@ -225,9 +228,10 @@ func (w *Watcher) scheduleIndexing(relPath string, op fsnotify.Op) {
 
 	w.pendingOps[relPath] |= op
 	if w.flushTimer != nil {
-		w.flushTimer.Stop()
+		return
 	}
-	// ponytail: trailing debounce only; add a max-wait if continuous sync streams delay indexing
+	// Arm once per batch: a continuous event stream (git pull, kqueue re-scans)
+	// must not postpone indexing indefinitely.
 	w.flushTimer = time.AfterFunc(w.debounceWindow, w.flush)
 }
 
@@ -238,6 +242,7 @@ func (w *Watcher) flush() {
 	w.debounceMu.Lock()
 	pending := w.pendingOps
 	w.pendingOps = make(map[string]fsnotify.Op)
+	w.flushTimer = nil
 	w.debounceMu.Unlock()
 
 	for relPath, op := range pending {
