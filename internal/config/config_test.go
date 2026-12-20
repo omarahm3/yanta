@@ -87,6 +87,13 @@ func TestConfig_GitSync(t *testing.T) {
 		cfg := GetGitSyncConfig()
 		assert.Equal(t, 30, cfg.CommitInterval)
 	})
+
+	t.Run("rejects option-like branch", func(t *testing.T) {
+		err := SetGitSyncConfig(GitSyncConfig{Enabled: true, Branch: "--force"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not start with '-'")
+		assert.Equal(t, 30, GetGitSyncConfig().CommitInterval, "rejected config must not be stored")
+	})
 }
 
 func TestConfig_DataDirectory(t *testing.T) {
