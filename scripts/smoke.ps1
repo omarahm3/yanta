@@ -14,16 +14,19 @@ function Invoke-Task {
   }
 }
 
-Write-Host "==> Step 1/4: backend tests"
+Write-Host "==> Step 1/5: backend tests"
 Invoke-Task "test:backend"
 
-Write-Host "==> Step 2/4: build"
+Write-Host "==> Step 2/5: frontend unit tests"
+Invoke-Task "test:frontend:unit"
+
+Write-Host "==> Step 3/5: build"
 Invoke-Task "build"
 
-Write-Host "==> Step 3/4: release artifacts"
+Write-Host "==> Step 4/5: release artifacts"
 Invoke-Task "release:all"
 
-Write-Host "==> Step 4/4: verify artifacts"
+Write-Host "==> Step 5/5: verify artifacts"
 Invoke-Task "release:verify"
 
 Write-Host "==> Smoke tests complete"

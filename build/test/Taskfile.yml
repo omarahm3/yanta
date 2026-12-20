@@ -141,19 +141,24 @@ tasks:
         MSG: "Frontend type check passed"
 
   frontend:unit:
-    summary: Run frontend unit tests (when implemented)
+    summary: Run frontend unit tests (cross-platform)
+    deps:
+    - common:ensure:npm
     cmds:
-    - task: common:log:info
+    - task: common:log:section
       vars:
-        MSG: "Frontend unit tests not yet implemented"
-    # TODO: Add when frontend tests are implemented
-    # Cross-platform ready:
-    # - |
-    #   {{if eq OS "windows"}}
-    #   powershell -NoProfile -Command "Set-Location '{{.ROOT_DIR}}/frontend'; npm test"
-    #   {{else}}
-    #   cd "{{.ROOT_DIR}}/frontend" && npm test
-    #   {{end}}
+        MSG: "Running Frontend Unit Tests"
+    - task: frontend:install
+    - task: bindings
+    - |
+      {{if eq OS "windows"}}
+      powershell -NoProfile -Command "Set-Location '{{.ROOT_DIR}}/frontend'; npm test"
+      {{else}}
+      cd "{{.ROOT_DIR}}/frontend" && npm test
+      {{end}}
+    - task: common:log:success
+      vars:
+        MSG: "Frontend unit tests passed"
 
   frontend:install:
     summary: Install frontend dependencies (cross-platform)
