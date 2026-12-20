@@ -19,6 +19,7 @@ type EventBus struct {
 	mu       sync.RWMutex
 	app      *application.App
 	window   *application.WebviewWindow
+	emit     func(name string, data any)
 	buffered []bufferedEvent
 }
 
@@ -34,33 +35,39 @@ func NewEventBus() *EventBus {
 }
 
 func (eb *EventBus) Connect(app *application.App, window *application.WebviewWindow) {
+	var emit func(string, any)
+	if app != nil {
+		emit = func(name string, data any) { app.Event.Emit(name, data) }
+	}
+	eb.connect(app, window, emit)
+}
+
+func (eb *EventBus) connect(app *application.App, window *application.WebviewWindow, emit func(string, any)) {
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
 
 	eb.app = app
 	eb.window = window
-
+	eb.emit = emit
+	if emit == nil {
+		return
+	}
 	for _, e := range eb.buffered {
-		if app != nil {
-			app.Event.Emit(e.name, e.data)
-		}
+		emit(e.name, e.data)
 	}
 	eb.buffered = nil
 }
 
 func (eb *EventBus) Emit(name string, data any) {
-	eb.mu.RLock()
-	app := eb.app
-	eb.mu.RUnlock()
-
-	if app != nil {
-		app.Event.Emit(name, data)
-	} else {
-		// Need full lock for slice mutation
-		eb.mu.Lock()
+	eb.mu.Lock()
+	emit := eb.emit
+	if emit == nil {
 		eb.buffered = append(eb.buffered, bufferedEvent{name, data})
 		eb.mu.Unlock()
+		return
 	}
+	eb.mu.Unlock()
+	emit(name, data)
 }
 
 func (eb *EventBus) GetWindow() *application.WebviewWindow {
