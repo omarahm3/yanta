@@ -49,7 +49,7 @@ export const DOCUMENT_SHORTCUTS = {
 	back: { key: "Escape", description: "Unfocus editor, or go back to dashboard" },
 	unfocus: { key: "mod+shift+C", description: "Unfocus editor" },
 	focusEditor: { key: "Enter", description: "Focus editor when unfocused" },
-	deleteBlock: { key: "ctrl+d", description: "Delete block (Document page)" },
+	deleteBlock: { key: "mod+shift+Backspace", description: "Delete block (Document page)" },
 	moveBlockUp: { key: "mod+shift+ArrowUp", description: "Move block up" },
 	moveBlockDown: { key: "mod+shift+ArrowDown", description: "Move block down" },
 	duplicateBlock: { key: "mod+shift+D", description: "Duplicate block" },
@@ -73,6 +73,7 @@ export const DASHBOARD_SHORTCUTS = {
 	restore: { key: "mod+U", description: "Restore archived documents" },
 	exportMd: { key: "mod+E", description: "Export selected documents to markdown" },
 	exportPdf: { key: "mod+shift+E", description: "Export selected documents to PDF" },
+	togglePin: { key: "mod+shift+P", description: "Pin/unpin highlighted document in sidebar" },
 } as const satisfies Record<string, ShortcutDef>;
 
 /** Journal (useJournalController) */
