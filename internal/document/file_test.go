@@ -437,14 +437,14 @@ func TestDocumentFile_UpdateTimestamp(t *testing.T) {
 	}
 }
 
-func TestValidateBlock_MaxDepth(t *testing.T) {
+func TestValidateBlock_DeepNesting(t *testing.T) {
 	root := BlockNoteBlock{
 		ID:   "root",
 		Type: "paragraph",
 	}
 
 	current := &root
-	for i := 0; i < 25; i++ {
+	for i := 0; i < 100; i++ {
 		child := BlockNoteBlock{
 			ID:   "child",
 			Type: "paragraph",
@@ -453,12 +453,8 @@ func TestValidateBlock_MaxDepth(t *testing.T) {
 		current = &current.Children[0]
 	}
 
-	err := validateBlock(root, 0)
-	if err == nil {
-		t.Error("validateBlock() should fail for excessive nesting")
-	}
-	if !strings.Contains(err.Error(), "exceeds maximum depth") {
-		t.Errorf("validateBlock() error = %v, want error about max depth", err)
+	if err := validateBlock(root); err != nil {
+		t.Errorf("validateBlock() error = %v, want nil for deep nesting", err)
 	}
 }
 
@@ -796,5 +792,30 @@ func TestFromJSON_NormalizesBeforeValidation(t *testing.T) {
 	}
 	if df.Kind != DocumentKindDocument {
 		t.Errorf("Kind = %q, want %q", df.Kind, DocumentKindDocument)
+	}
+}
+
+func TestFromJSON_FutureTimestampsFromSkewedClock(t *testing.T) {
+	future := time.Now().Add(10 * time.Minute).UTC().Truncate(time.Second)
+
+	skewed := NewDocumentFile("@test", "Skewed", nil)
+	skewed.Meta.Created = future
+	skewed.Meta.Updated = future
+	data, err := json.Marshal(skewed)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if _, err := FromJSON(data); err != nil {
+		t.Fatalf("FromJSON() rejected future timestamps: %v", err)
+	}
+
+	saved := NewDocumentFile("@test", "Skewed", nil)
+	saved.Meta.Created = future
+	saved.Meta.Updated = time.Now()
+	if _, err := saved.ToJSON(); err != nil {
+		t.Fatalf("ToJSON() error = %v", err)
+	}
+	if !saved.Meta.Updated.Equal(saved.Meta.Created) {
+		t.Errorf("Updated = %v, want raised to Created %v", saved.Meta.Updated, saved.Meta.Created)
 	}
 }

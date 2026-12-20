@@ -65,7 +65,7 @@ func (df *DocumentFile) Validate() error {
 			return fmt.Errorf("blocks cannot be nil for document kind (use empty array)")
 		}
 		for i, block := range df.Blocks {
-			if err := validateBlock(block, 0); err != nil {
+			if err := validateBlock(block); err != nil {
 				return fmt.Errorf("block %d validation failed: %w", i, err)
 			}
 		}
@@ -93,6 +93,9 @@ func (df *DocumentFile) Validate() error {
 
 func (df *DocumentFile) Normalize() {
 	df.Meta.NormalizeTags()
+	if df.Meta.Updated.Before(df.Meta.Created) {
+		df.Meta.Updated = df.Meta.Created
+	}
 	if df.Kind == "" {
 		df.Kind = DocumentKindDocument
 	}
@@ -258,23 +261,10 @@ func validateTimestamps(created, updated time.Time) error {
 			updated.Format(time.RFC3339), created.Format(time.RFC3339))
 	}
 
-	now := time.Now().Add(time.Minute)
-	if created.After(now) {
-		return fmt.Errorf("created timestamp cannot be in the future")
-	}
-	if updated.After(now) {
-		return fmt.Errorf("updated timestamp cannot be in the future")
-	}
-
 	return nil
 }
 
-func validateBlock(block BlockNoteBlock, depth int) error {
-	const maxDepth = 20
-	if depth > maxDepth {
-		return fmt.Errorf("block nesting exceeds maximum depth of %d", maxDepth)
-	}
-
+func validateBlock(block BlockNoteBlock) error {
 	if block.ID == "" {
 		return fmt.Errorf("block ID cannot be empty")
 	}
@@ -284,7 +274,7 @@ func validateBlock(block BlockNoteBlock, depth int) error {
 	}
 
 	for i, child := range block.Children {
-		if err := validateBlock(child, depth+1); err != nil {
+		if err := validateBlock(child); err != nil {
 			return fmt.Errorf("child block %d: %w", i, err)
 		}
 	}

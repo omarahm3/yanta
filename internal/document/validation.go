@@ -7,7 +7,7 @@ import (
 
 func ValidateBlockNoteStructure(blocks []BlockNoteBlock) error {
 	for i, block := range blocks {
-		if err := validateBlock(block, 0); err != nil {
+		if err := validateBlock(block); err != nil {
 			return fmt.Errorf("block %d invalid: %w", i, err)
 		}
 		if err := validateContent(block.Content, block.Type); err != nil {
