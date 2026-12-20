@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,12 +26,15 @@ const installMetadataFile = ".yanta-install.json"
 const requiredPluginEntrypoint = "main.js"
 const requiredPluginBuildMetadataFile = "main.meta.json"
 
+var pluginIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+
 const (
 	PluginErrInvalidManifest      = "PLUGIN_INVALID_MANIFEST"
 	PluginErrIncompatibleAPI      = "PLUGIN_INCOMPATIBLE_API"
 	PluginErrAlreadyInstalled     = "PLUGIN_ALREADY_INSTALLED"
 	PluginErrNotInstalled         = "PLUGIN_NOT_INSTALLED"
 	PluginErrNotOperational       = "PLUGIN_NOT_OPERATIONAL"
+	PluginErrDisabled             = "PLUGIN_DISABLED"
 	PluginErrSandboxRestricted    = "PLUGIN_SANDBOX_RESTRICTED"
 	PluginErrBadSource            = "PLUGIN_BAD_SOURCE"
 	PluginErrUnsignedPackage      = "PLUGIN_UNSIGNED_PACKAGE"
@@ -344,6 +348,12 @@ func (s *Service) InstallFromDirectory(sourcePath string) (InstallRecord, error)
 	if buildFailure := checkPluginBuildMetadata(trimmedPath); buildFailure != nil {
 		return InstallRecord{}, pluginError(buildFailure.Code, buildFailure.Message)
 	}
+	metadataPath := filepath.Join(trimmedPath, installMetadataFile)
+	if _, err := os.Lstat(metadataPath); err == nil {
+		return InstallRecord{}, pluginError(PluginErrBadSource, fmt.Sprintf("source must not contain reserved file %q", installMetadataFile))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return InstallRecord{}, fmt.Errorf("stat %s: %w", metadataPath, err)
+	}
 
 	root, err := s.pluginDir()
 	if err != nil {
@@ -394,19 +404,24 @@ func (s *Service) Uninstall(id string) error {
 		return errors.New("reserved plugin id")
 	}
 
-	root, err := s.pluginDir()
+	records, err := s.scanLocalPlugins()
 	if err != nil {
 		return err
 	}
-	pluginPath := filepath.Join(root, trimmed)
-	if _, err := os.Stat(pluginPath); errors.Is(err, os.ErrNotExist) {
+
+	var found *InstallRecord
+	for i := range records {
+		if records[i].Manifest.ID == trimmed {
+			found = &records[i]
+			break
+		}
+	}
+	if found == nil {
 		return pluginError(PluginErrNotInstalled, fmt.Sprintf("plugin %q is not installed", trimmed))
-	} else if err != nil {
-		return fmt.Errorf("stat plugin path %s: %w", pluginPath, err)
 	}
 
-	if err := os.RemoveAll(pluginPath); err != nil {
-		return fmt.Errorf("remove plugin path %s: %w", pluginPath, err)
+	if err := os.RemoveAll(found.Path); err != nil {
+		return fmt.Errorf("remove plugin path %s: %w", found.Path, err)
 	}
 
 	overrides := config.GetPreferencesOverrides()
@@ -586,10 +601,17 @@ func manifestValidationIssues(m Manifest) []ValidationIssue {
 			Field:   "entry",
 		})
 	}
-	if strings.TrimSpace(m.ID) == pluginStateNamespace {
+	trimmedID := strings.TrimSpace(m.ID)
+	if trimmedID == pluginStateNamespace {
 		issues = append(issues, ValidationIssue{
 			Code:    "RESERVED_PLUGIN_ID",
 			Message: "plugin id uses reserved namespace",
+			Field:   "id",
+		})
+	} else if trimmedID != "" && !pluginIDPattern.MatchString(trimmedID) {
+		issues = append(issues, ValidationIssue{
+			Code:    "INVALID_PLUGIN_ID",
+			Message: "plugin id may only contain letters, digits, '.', '_' and '-' and must start with a letter or digit",
 			Field:   "id",
 		})
 	}
@@ -662,6 +684,9 @@ func (s *Service) ReadPluginEntrypoint(id string) (string, error) {
 			PluginErrSandboxRestricted,
 			fmt.Sprintf("plugin %q cannot execute", trimmed),
 		)
+	}
+	if !found.Enabled {
+		return "", pluginError(PluginErrDisabled, fmt.Sprintf("plugin %q is disabled", trimmed))
 	}
 
 	entry := strings.TrimSpace(found.Manifest.Entry)
