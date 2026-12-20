@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sirupsen/logrus"
 
@@ -35,6 +36,7 @@ type Service struct {
 	hotkeyReconfigureHandler func(config.HotkeyConfig) error
 	indexer                  *indexer.Indexer
 	gitLock                  *git.OperationLock
+	gitService               *git.Service
 }
 
 const (
@@ -44,24 +46,18 @@ const (
 	gitTopLevelTimeout        = 95 * time.Second
 )
 
-func NewService(db *sql.DB, eventBus *events.EventBus) *Service {
-	return &Service{
-		db:       db,
-		dbPath:   "",
-		eventBus: eventBus,
-		gitLock:  git.NewOperationLock(),
+func NewService(db *sql.DB, eventBus *events.EventBus, dbPath string, idx *indexer.Indexer, gitLock *git.OperationLock) *Service {
+	if gitLock == nil {
+		panic("system.NewService: gitLock is required")
 	}
-}
-
-// SetGitLock replaces this service's git operation lock with a shared one so
-// manual git operations mutually exclude the automatic sync manager. Called
-// once at app startup.
-func (s *Service) SetGitLock(l *git.OperationLock) {
-	s.gitLock = l
-}
-
-func (s *Service) SetDBPath(path string) {
-	s.dbPath = path
+	return &Service{
+		db:         db,
+		dbPath:     dbPath,
+		eventBus:   eventBus,
+		indexer:    idx,
+		gitLock:    gitLock,
+		gitService: git.NewService(),
+	}
 }
 
 func (s *Service) SetShutdownHandler(handler func()) {
@@ -70,10 +66,6 @@ func (s *Service) SetShutdownHandler(handler func()) {
 
 func (s *Service) SetHotkeyReconfigureHandler(handler func(config.HotkeyConfig) error) {
 	s.hotkeyReconfigureHandler = handler
-}
-
-func (s *Service) SetIndexer(idx *indexer.Indexer) {
-	s.indexer = idx
 }
 
 type AppInfo struct {
@@ -182,7 +174,7 @@ func (s *Service) LogFromFrontend(
 	message string,
 	data map[string]any,
 ) {
-	fields := logger.Log.WithFields(sanitizeFrontendLogData(data))
+	fields := logger.Log.WithFields(sanitizeFrontendLogData(data, 0))
 	message = truncateMessage(message, maxFrontendMessageChars)
 
 	switch level {
@@ -203,10 +195,14 @@ func truncateMessage(message string, maxChars int) string {
 	if len(message) <= maxChars {
 		return message
 	}
-	return fmt.Sprintf("%s...[truncated %d chars]", message[:maxChars], len(message)-maxChars)
+	cut := maxChars
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s...[truncated %d chars]", message[:cut], len(message)-cut)
 }
 
-func sanitizeFrontendLogData(data map[string]any) map[string]any {
+func sanitizeFrontendLogData(data map[string]any, depth int) map[string]any {
 	if len(data) == 0 {
 		return map[string]any{}
 	}
@@ -217,7 +213,7 @@ func sanitizeFrontendLogData(data map[string]any) map[string]any {
 		if count >= maxFrontendLogFields {
 			break
 		}
-		result[key] = sanitizeFrontendLogValue(value, 0)
+		result[key] = sanitizeFrontendLogValue(value, depth)
 		count++
 	}
 
@@ -256,8 +252,18 @@ func sanitizeFrontendLogValue(value any, depth int) any {
 			out = append(out, fmt.Sprintf("[%d more items]", len(v)-limit))
 		}
 		return out
+	case []any:
+		limit := min(len(v), 10)
+		out := make([]any, 0, limit+1)
+		for i := 0; i < limit; i++ {
+			out = append(out, sanitizeFrontendLogValue(v[i], depth+1))
+		}
+		if len(v) > limit {
+			out = append(out, fmt.Sprintf("[%d more items]", len(v)-limit))
+		}
+		return out
 	case map[string]any:
-		return sanitizeFrontendLogData(v)
+		return sanitizeFrontendLogData(v, depth+1)
 	default:
 		return truncateMessage(fmt.Sprintf("%T", value), maxFrontendLogStringChars)
 	}
@@ -337,7 +343,7 @@ func (s *Service) SetStartHidden(ctx context.Context, hidden bool) error {
 }
 
 func (s *Service) CheckGitInstalled(ctx context.Context) (bool, error) {
-	gitService := git.NewService()
+	gitService := s.gitService
 	return gitService.CheckInstalled()
 }
 
@@ -432,7 +438,7 @@ func (s *Service) SaveCrashReport(ctx context.Context, path string, content stri
 }
 
 func (s *Service) ValidateMigrationTarget(ctx context.Context, targetPath string) error {
-	gitService := git.NewService()
+	gitService := s.gitService
 	migrationService := migration.NewService(s.db, gitService)
 	return migrationService.ValidateTargetDirectory(targetPath)
 }
@@ -440,7 +446,7 @@ func (s *Service) ValidateMigrationTarget(ctx context.Context, targetPath string
 // CheckMigrationConflicts detects if both local and target have vault data,
 // and returns statistics for both vaults.
 func (s *Service) CheckMigrationConflicts(ctx context.Context, targetPath string) (*migration.MigrationConflictInfo, error) {
-	gitService := git.NewService()
+	gitService := s.gitService
 	migrationService := migration.NewService(s.db, gitService)
 	return migrationService.CheckMigrationConflicts(targetPath)
 }
@@ -456,7 +462,7 @@ func (s *Service) MigrateToGitDirectory(ctx context.Context, targetPath string, 
 	}
 	defer release()
 
-	gitService := git.NewService()
+	gitService := s.gitService
 	migrationService := migration.NewService(s.db, gitService)
 
 	if err := migrationService.MigrateData(targetPath, strategy); err != nil {
@@ -517,8 +523,8 @@ func (s *Service) SyncNow(ctx context.Context) (*git.SyncResult, error) {
 	var pulledRemoteChanges bool
 	var syncHeadBefore, syncHeadAfter string
 	defer func() {
-		if pulledRemoteChanges {
-			s.ReindexAfterSyncPull(context.Background(), syncHeadBefore, syncHeadAfter)
+		if pulledRemoteChanges && s.indexer != nil {
+			s.indexer.ReindexAfterSyncPull(context.Background(), syncHeadBefore, syncHeadAfter)
 		}
 	}()
 
@@ -528,7 +534,7 @@ func (s *Service) SyncNow(ctx context.Context) (*git.SyncResult, error) {
 	}
 
 	dataDir := config.GetDataDirectory()
-	gitService := git.NewService()
+	gitService := s.gitService
 
 	logger.Infof("starting git sync in: %s", dataDir)
 
@@ -547,12 +553,12 @@ func (s *Service) SyncNow(ctx context.Context) (*git.SyncResult, error) {
 	// committing now would embed conflict markers into notes.
 	if op := gitService.InProgressOperation(dataDir); op != "" {
 		return &git.SyncResult{
-				Status:  git.SyncStatusConflict,
-				Message: fmt.Sprintf("An unresolved %s is in progress. Resolve it before syncing.", op),
-			}, fmt.Errorf(
-				"IN_PROGRESS:\nAn unresolved %s is in progress in your notes repository.\n\nResolve it in your git tool (or finish/abort it), then sync again.",
-				op,
-			)
+			Status:  git.SyncStatusConflict,
+			Message: fmt.Sprintf("An unresolved %s is in progress. Resolve it before syncing.", op),
+		}, fmt.Errorf(
+			"IN_PROGRESS:\nAn unresolved %s is in progress in your notes repository.\n\nResolve it in your git tool (or finish/abort it), then sync again.",
+			op,
+		)
 	}
 
 	branch, err := gitService.GetCurrentBranch(ctx, dataDir)
@@ -687,56 +693,6 @@ func (s *Service) SyncNow(ctx context.Context) (*git.SyncResult, error) {
 	return result, nil
 }
 
-// ReindexAfterSyncPull re-indexes the vault after a sync pull brought in remote
-// changes, then notifies the frontend to rebuild its search index. When headBefore
-// and headAfter are both available, it performs a diff-scoped reindex (only the
-// changed paths). Otherwise it falls back to a full ScanAndIndexVault. Failures
-// are logged but never surfaced — search freshness is best-effort and must not
-// fail an otherwise-successful sync.
-func (s *Service) ReindexAfterSyncPull(ctx context.Context, headBefore, headAfter string) {
-	if s.indexer == nil {
-		return
-	}
-
-	if headBefore != "" && headAfter != "" && headBefore != headAfter {
-		dataDir := config.GetDataDirectory()
-		gitService := git.NewService()
-		entries, err := gitService.GetDiffNameStatus(ctx, dataDir, headBefore, headAfter)
-		if err != nil {
-			logger.WithError(err).Warn("diff-scoped reindex failed, falling back to full scan")
-		} else {
-			changes := make([]indexer.PathChange, 0, len(entries))
-			for _, e := range entries {
-				p := strings.TrimPrefix(e.Path, "vault/")
-				oldP := strings.TrimPrefix(e.OldPath, "vault/")
-				changes = append(changes, indexer.PathChange{Status: e.Status, Path: p, OldPath: oldP})
-			}
-			corruptPaths, reindexErr := s.indexer.ReindexPaths(ctx, changes)
-			if reindexErr != nil {
-				logger.WithError(reindexErr).Warn("diff-scoped reindex failed, falling back to full scan")
-			} else {
-				if len(corruptPaths) > 0 {
-					logger.Warnf("%d corrupt vault file(s) skipped during sync reindex: %v", len(corruptPaths), corruptPaths)
-				}
-				logger.WithField("changedPaths", len(changes)).Info("diff-scoped reindex after sync pull completed")
-				if s.eventBus != nil {
-					s.eventBus.Emit(events.VaultReindexed, map[string]any{"reason": "sync-pull"})
-				}
-				return
-			}
-		}
-	}
-
-	logger.Info("reindexing vault after sync pull (full scan)")
-	if _, err := s.indexer.ScanAndIndexVault(ctx); err != nil {
-		logger.WithError(err).Warn("reindex after sync pull failed")
-		return
-	}
-	if s.eventBus != nil {
-		s.eventBus.Emit(events.VaultReindexed, map[string]any{"reason": "sync-pull"})
-	}
-}
-
 func (s *Service) GetGitStatus(ctx context.Context) (map[string]any, error) {
 	gitCfg := config.GetGitSyncConfig()
 	if !gitCfg.Enabled {
@@ -746,7 +702,7 @@ func (s *Service) GetGitStatus(ctx context.Context) (map[string]any, error) {
 	}
 
 	dataDir := config.GetDataDirectory()
-	gitService := git.NewService()
+	gitService := s.gitService
 
 	// "Enabled, but the directory isn't a Git repository yet" is a normal,
 	// recoverable state — report it as structured data so the UI can guide the
@@ -793,7 +749,7 @@ func (s *Service) GetGitStatus(ctx context.Context) (map[string]any, error) {
 
 func (s *Service) GetGitBranches(ctx context.Context) ([]string, error) {
 	dataDir := config.GetDataDirectory()
-	gitService := git.NewService()
+	gitService := s.gitService
 
 	isRepo, err := gitService.IsRepository(dataDir)
 	if err != nil || !isRepo {
@@ -810,7 +766,7 @@ func (s *Service) GetGitBranches(ctx context.Context) ([]string, error) {
 
 func (s *Service) GetCurrentGitBranch(ctx context.Context) (string, error) {
 	dataDir := config.GetDataDirectory()
-	gitService := git.NewService()
+	gitService := s.gitService
 
 	isRepo, err := gitService.IsRepository(dataDir)
 	if err != nil || !isRepo {
@@ -843,7 +799,7 @@ func (s *Service) GitPush(ctx context.Context) error {
 	}
 
 	dataDir := config.GetDataDirectory()
-	gitService := git.NewService()
+	gitService := s.gitService
 
 	logger.Infof("starting manual git push in: %s", dataDir)
 
@@ -912,7 +868,7 @@ func (s *Service) GitPull(ctx context.Context) error {
 	}
 
 	dataDir := config.GetDataDirectory()
-	gitService := git.NewService()
+	gitService := s.gitService
 
 	logger.Infof("starting manual git pull in: %s", dataDir)
 
@@ -951,11 +907,11 @@ func (s *Service) GitPull(ctx context.Context) error {
 	if err != nil {
 		logger.WithError(err).Warn("could not get HEAD hash after pull")
 	}
-	if headAfter != "" && headAfter != headBefore {
+	if headAfter != "" && headAfter != headBefore && s.indexer != nil {
 		// Fresh context: reindex is best-effort and must not inherit the pull's
 		// (possibly nearly-spent) timeout, which would truncate the scan and
 		// leave the index stale. Matches SyncNow and the auto-sync path.
-		s.ReindexAfterSyncPull(context.Background(), headBefore, headAfter)
+		s.indexer.ReindexAfterSyncPull(context.Background(), headBefore, headAfter)
 	}
 
 	logger.Info("pull completed successfully")
@@ -980,7 +936,7 @@ func (s *Service) BackgroundQuit(ctx context.Context) {
 	if keepInBackground {
 		logger.Info("Hiding window (background mode enabled)")
 		window.Hide()
-		s.eventBus.Emit("WindowHidden", nil)
+		s.eventBus.Emit(events.WindowHidden, map[string]any{"reason": "keep_in_background", "platform": runtime.GOOS})
 	} else {
 		logger.Info("Quitting application (background mode disabled)")
 		s.eventBus.Emit("app:quit", nil)
@@ -1033,7 +989,7 @@ func (s *Service) ReindexDatabase(ctx context.Context) error {
 
 func (s *Service) emitProgress(current, total int, message string) {
 	if s.eventBus != nil {
-		s.eventBus.Emit("reindex:progress", map[string]interface{}{
+		s.eventBus.Emit(events.ReindexProgress, map[string]any{
 			"current": current,
 			"total":   total,
 			"message": message,

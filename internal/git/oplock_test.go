@@ -3,6 +3,7 @@ package git
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestOperationLock_MutualExclusion(t *testing.T) {
@@ -63,5 +64,35 @@ func TestOperationLock_NoOverlap(t *testing.T) {
 	wg.Wait()
 	if maxActive > 1 {
 		t.Fatalf("more than one holder observed: %d", maxActive)
+	}
+}
+
+func TestOperationLock_TryAcquireWaitsForSharedHolders(t *testing.T) {
+	l := NewOperationLock()
+	releaseSave := l.HoldShared()
+
+	acquired := make(chan func(), 1)
+	go func() {
+		rel, _, ok := l.TryAcquire("auto")
+		if !ok {
+			t.Error("TryAcquire must wait for shared holders, not fail")
+			acquired <- func() {}
+			return
+		}
+		acquired <- rel
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("git operation started while a save held the shared side")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	releaseSave()
+	select {
+	case rel := <-acquired:
+		rel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("TryAcquire did not proceed after the save released")
 	}
 }

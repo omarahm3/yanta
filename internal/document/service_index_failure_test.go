@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/project"
 	"yanta/internal/testutil"
 	"yanta/internal/vault"
@@ -60,7 +61,7 @@ func setupIndexFailureTest(t *testing.T) (*Service, *vault.Vault, *failingIndexe
 		projects: map[string]*project.Project{p.Alias: p},
 	}
 
-	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cleanup := func() {
 		testutil.CleanupTestDB(t, database)
@@ -141,7 +142,7 @@ func TestSave_UpdateIndexFailure_NotesRestoredHash(t *testing.T) {
 	ctx := context.Background()
 
 	w := &recordingWatcher{hashes: map[string]string{}}
-	service.SetWatcher(w)
+	service.watcher = w
 
 	path, err := service.Save(ctx, SaveRequest{
 		ProjectAlias: "@test",
@@ -170,7 +171,7 @@ func TestSave_NotedHashMatchesDiskHash(t *testing.T) {
 	ctx := context.Background()
 
 	w := &recordingWatcher{hashes: map[string]string{}}
-	service.SetWatcher(w)
+	service.watcher = w
 
 	path, err := service.Save(ctx, SaveRequest{
 		ProjectAlias: "@test",

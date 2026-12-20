@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"yanta/internal/asset"
+	"yanta/internal/config"
 	"yanta/internal/document"
 	"yanta/internal/events"
 	"yanta/internal/git"
@@ -418,7 +419,7 @@ func (idx *Indexer) pruneMissingDocuments(ctx context.Context) error {
 
 func (idx *Indexer) emitProgress(current, total int, message string) {
 	if idx.eventBus != nil {
-		idx.eventBus.Emit("reindex:progress", map[string]interface{}{
+		idx.eventBus.Emit(events.ReindexProgress, map[string]any{
 			"current": current,
 			"total":   total,
 			"message": message,
@@ -438,7 +439,10 @@ func (idx *Indexer) IndexDocument(ctx context.Context, docPath string) error {
 // IndexDocumentFile indexes docFile, which must be the parsed content currently
 // on disk at docPath.
 func (idx *Indexer) IndexDocumentFile(ctx context.Context, docPath string, docFile *document.DocumentFile) error {
-	if folder := path.Base(path.Dir(filepath.ToSlash(docPath))); docFile.Meta.Project != folder {
+	if strings.Contains(docPath, `\`) {
+		return fmt.Errorf("document key %q contains a backslash; keys must use forward slashes", docPath)
+	}
+	if folder := path.Base(path.Dir(docPath)); docFile.Meta.Project != folder {
 		return fmt.Errorf("%w: meta.project %q does not match folder %q", document.ErrCorrupted, docFile.Meta.Project, folder)
 	}
 
@@ -872,6 +876,50 @@ func parseJournalPath(p string) (alias, date string) {
 	alias = parts[1]
 	date = strings.TrimSuffix(parts[3], ".json")
 	return alias, date
+}
+
+// ReindexAfterSyncPull re-indexes the vault after a sync pull brought in remote
+// changes, then notifies the frontend to rebuild its search index. When headBefore
+// and headAfter are both available, it performs a diff-scoped reindex (only the
+// changed paths). Otherwise it falls back to a full ScanAndIndexVault. Failures
+// are logged but never surfaced: search freshness is best-effort and must not
+// fail an otherwise-successful sync.
+func (idx *Indexer) ReindexAfterSyncPull(ctx context.Context, headBefore, headAfter string) {
+	if headBefore != "" && headAfter != "" && headBefore != headAfter {
+		entries, err := git.NewService().GetDiffNameStatus(ctx, config.GetDataDirectory(), headBefore, headAfter)
+		if err != nil {
+			logger.WithError(err).Warn("diff-scoped reindex failed, falling back to full scan")
+		} else {
+			changes := make([]PathChange, 0, len(entries))
+			for _, e := range entries {
+				p := strings.TrimPrefix(e.Path, "vault/")
+				oldP := strings.TrimPrefix(e.OldPath, "vault/")
+				changes = append(changes, PathChange{Status: e.Status, Path: p, OldPath: oldP})
+			}
+			corruptPaths, reindexErr := idx.ReindexPaths(ctx, changes)
+			if reindexErr != nil {
+				logger.WithError(reindexErr).Warn("diff-scoped reindex failed, falling back to full scan")
+			} else {
+				if len(corruptPaths) > 0 {
+					logger.Warnf("%d corrupt vault file(s) skipped during sync reindex: %v", len(corruptPaths), corruptPaths)
+				}
+				logger.WithField("changedPaths", len(changes)).Info("diff-scoped reindex after sync pull completed")
+				if idx.eventBus != nil {
+					idx.eventBus.Emit(events.VaultReindexed, map[string]any{"reason": "sync-pull"})
+				}
+				return
+			}
+		}
+	}
+
+	logger.Info("reindexing vault after sync pull (full scan)")
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		logger.WithError(err).Warn("reindex after sync pull failed")
+		return
+	}
+	if idx.eventBus != nil {
+		idx.eventBus.Emit(events.VaultReindexed, map[string]any{"reason": "sync-pull"})
+	}
 }
 
 func (idx *Indexer) reindexJournalDate(ctx context.Context, projectAlias, date string) error {

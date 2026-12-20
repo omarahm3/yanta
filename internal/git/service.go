@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -715,9 +716,16 @@ type DiffEntry struct {
 	OldPath string
 }
 
+var commitIDPattern = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
+
 func (s *Service) GetDiffNameStatus(ctx context.Context, repoPath, from, to string) ([]DiffEntry, error) {
 	if err := s.validateRepoPath(repoPath); err != nil {
 		return nil, fmt.Errorf("git diff: %w", err)
+	}
+	for _, ref := range []string{from, to} {
+		if !commitIDPattern.MatchString(ref) {
+			return nil, fmt.Errorf("git diff: invalid commit id %q", ref)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

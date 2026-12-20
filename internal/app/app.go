@@ -163,19 +163,16 @@ func New(cfg Config) (*App, error) {
 
 	projectCache := project.NewCache(projectStore)
 	projectService := project.NewService(a.DB, projectStore, projectCache, v, syncManager, eventBus)
-	documentService := document.NewService(a.DB, documentStore, v, idx, projectCache, eventBus)
+	var docWatcher document.Watcher
 	if watcher != nil {
-		documentService.SetWatcher(watcher)
+		docWatcher = watcher
 	}
+	documentService := document.NewService(a.DB, documentStore, v, idx, projectCache, eventBus, docWatcher, gitLock)
 	documentFileManager := document.NewFileManager(v)
-	tagService := tag.NewService(a.DB, tagStore, documentFileManager, eventBus)
-	tagService.SetSyncNotifier(syncManager)
+	tagService := tag.NewService(a.DB, tagStore, documentFileManager, documentService, eventBus)
 	searchService := search.NewService(a.DB, eventBus)
-	systemService := system.NewService(a.DB, eventBus)
-	systemService.SetDBPath(a.DBPath)
-	systemService.SetIndexer(idx)
-	systemService.SetGitLock(gitLock)
-	syncManager.SetReindexFunc(systemService.ReindexAfterSyncPull)
+	systemService := system.NewService(a.DB, eventBus, a.DBPath, idx, gitLock)
+	syncManager.SetReindexFunc(idx.ReindexAfterSyncPull)
 
 	assetService := asset.NewService(asset.ServiceConfig{
 		DB:          a.DB,
@@ -185,7 +182,7 @@ func New(cfg Config) (*App, error) {
 	})
 
 	journalService := journal.NewService(v, eventBus, ftsStore)
-	journalService.SetIndexer(idx)
+	journalService.SetDocumentSaver(documentService)
 	journalService.SetSyncNotifier(syncManager)
 	journalWailsService := journal.NewWailsService(journalService)
 	backupService := backup.NewService()
@@ -234,7 +231,6 @@ func New(cfg Config) (*App, error) {
 		documentService,
 		v,
 		syncManager,
-		eventBus,
 	)
 	globalCommands := commandline.NewGlobalCommands(projectService, systemService)
 	documentCommands := commandline.NewDocumentCommands(documentService, tagService)

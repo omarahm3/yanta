@@ -3,17 +3,17 @@ package journal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
+	"yanta/internal/document"
 	"yanta/internal/events"
 	"yanta/internal/logger"
 	"yanta/internal/project"
@@ -21,9 +21,9 @@ import (
 	"yanta/internal/vault"
 )
 
-// Indexer interface for indexing documents created by promote.
-type Indexer interface {
-	IndexDocument(ctx context.Context, docPath string) error
+// DocumentSaver creates the document a promote produces.
+type DocumentSaver interface {
+	Save(ctx context.Context, req document.SaveRequest) (string, error)
 }
 
 // SyncNotifier schedules a git auto-sync after a vault mutation. Journal entry
@@ -38,7 +38,7 @@ type Service struct {
 	vault        *vault.Vault
 	store        *Store
 	eventBus     *events.EventBus
-	indexer      Indexer
+	docSaver     DocumentSaver
 	ftsStore     *search.Store
 	syncNotifier SyncNotifier
 	mu           sync.Mutex // Serializes writes to prevent race conditions
@@ -54,9 +54,8 @@ func NewService(v *vault.Vault, eventBus *events.EventBus, ftsStore *search.Stor
 	}
 }
 
-// SetIndexer sets the document indexer for promoted documents.
-func (s *Service) SetIndexer(indexer Indexer) {
-	s.indexer = indexer
+func (s *Service) SetDocumentSaver(d DocumentSaver) {
+	s.docSaver = d
 }
 
 // SetSyncNotifier wires the git auto-sync notifier so journal writes schedule
@@ -130,6 +129,10 @@ func (s *Service) AppendEntryToDate(ctx context.Context, req AppendEntryRequestW
 
 	if len(req.Content) > MaxEntryContentLength {
 		return nil, fmt.Errorf("content exceeds maximum length of %d characters", MaxEntryContentLength)
+	}
+
+	if err := document.ValidateTags(req.Tags); err != nil {
+		return nil, fmt.Errorf("invalid tags: %w", err)
 	}
 
 	// Validate date if provided
@@ -364,6 +367,10 @@ func (s *Service) UpdateEntry(ctx context.Context, req UpdateEntryRequest) (*Jou
 		return nil, fmt.Errorf("content cannot be empty")
 	}
 
+	if err := document.ValidateTags(req.Tags); err != nil {
+		return nil, fmt.Errorf("invalid tags: %w", err)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -438,6 +445,10 @@ func (s *Service) PromoteToDocument(ctx context.Context, req PromoteRequest) (st
 		return "", fmt.Errorf("title is required")
 	}
 
+	if s.docSaver == nil {
+		return "", errors.New("document saver not configured")
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -490,64 +501,34 @@ func (s *Service) PromoteToDocument(ctx context.Context, req PromoteRequest) (st
 		}
 	}
 
-	// Create the document file
-	docID := strings.ReplaceAll(uuid.New().String(), "-", "")[:12]
-	aliasSlug := strings.TrimPrefix(req.TargetProject, "@")
-	filename := fmt.Sprintf("doc-%s-%s.json", aliasSlug, docID)
-	docPath := filepath.Join("projects", req.TargetProject, filename)
-
-	// Build document structure (matching DocumentFile from document package)
-	docFile := map[string]any{
-		"meta": map[string]any{
-			"project": req.TargetProject,
-			"title":   req.Title,
-			"tags":    allTags,
-			"aliases": []string{},
-			"created": time.Now().Format(time.RFC3339),
-			"updated": time.Now().Format(time.RFC3339),
-		},
-		"blocks": []map[string]any{
-			{
-				"id":   strings.ReplaceAll(uuid.New().String(), "-", "")[:8],
-				"type": "paragraph",
-				"props": map[string]any{
-					"textColor":       "default",
-					"backgroundColor": "default",
-					"textAlignment":   "left",
-				},
-				"content": []map[string]any{
-					{
-						"type":   "text",
-						"text":   contentBuilder.String(),
-						"styles": map[string]any{},
-					},
-				},
-				"children": []any{},
-			},
-		},
-	}
-
-	docData, err := json.MarshalIndent(docFile, "", "  ")
+	content, err := json.Marshal([]document.BlockNoteContent{{
+		Type:   "text",
+		Text:   contentBuilder.String(),
+		Styles: map[string]any{},
+	}})
 	if err != nil {
-		return "", fmt.Errorf("marshaling document: %w", err)
+		return "", fmt.Errorf("marshaling document content: %w", err)
 	}
+	blocks := []document.BlockNoteBlock{{
+		ID:   strings.ReplaceAll(uuid.New().String(), "-", "")[:8],
+		Type: "paragraph",
+		Props: map[string]any{
+			"textColor":       "default",
+			"backgroundColor": "default",
+			"textAlignment":   "left",
+		},
+		Content: content,
+	}}
 
-	// Write document file
-	absDocPath := filepath.Join(s.vault.RootPath(), docPath)
-	if err := os.MkdirAll(filepath.Dir(absDocPath), 0755); err != nil {
-		return "", fmt.Errorf("creating document directory: %w", err)
-	}
-
-	if err := os.WriteFile(absDocPath, docData, 0644); err != nil {
-		return "", fmt.Errorf("writing document: %w", err)
-	}
-
-	// Index the document so it appears in the database
-	if s.indexer != nil {
-		if err := s.indexer.IndexDocument(ctx, docPath); err != nil {
-			logger.WithError(err).WithField("docPath", docPath).Error("failed to index promoted document")
-			// Don't fail the operation, the document was created successfully
-		}
+	docPath, err := s.docSaver.Save(ctx, document.SaveRequest{
+		ProjectAlias: req.TargetProject,
+		Title:        req.Title,
+		Kind:         document.DocumentKindDocument,
+		Blocks:       blocks,
+		Tags:         allTags,
+	})
+	if err != nil {
+		return "", fmt.Errorf("creating promoted document: %w", err)
 	}
 
 	// Mark entries as deleted if not keeping original
@@ -580,13 +561,6 @@ func (s *Service) PromoteToDocument(ctx context.Context, req PromoteRequest) (st
 		"docPath": docPath,
 		"entries": len(entriesToPromote),
 	}).Info("journal entries promoted to document")
-
-	s.emitEvent(events.EntryCreated, events.EntryCreatedData{
-		Type:      "document",
-		ProjectID: req.TargetProject,
-		Path:      docPath,
-		Title:     req.Title,
-	})
 
 	return docPath, nil
 }
