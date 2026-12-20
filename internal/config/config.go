@@ -124,8 +124,9 @@ type Config struct {
 // MCPConfig configures the Model Context Protocol server that exposes the vault
 // to external agents (Claude Code, Codex, opencode, ...). Disabled by default.
 type MCPConfig struct {
-	Enabled bool `toml:"enabled"`
-	Port    int  `toml:"port"`
+	Enabled         bool `toml:"enabled"`
+	Port            int  `toml:"port"`
+	AllowHardDelete bool `toml:"allow_hard_delete"`
 }
 
 const (

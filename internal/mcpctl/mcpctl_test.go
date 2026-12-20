@@ -2,10 +2,12 @@ package mcpctl
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"yanta/internal/config"
 )
@@ -112,5 +114,107 @@ func TestStatusWhenStoppedUsesDefaultPort(t *testing.T) {
 	}
 	if st.Port != defaultPort {
 		t.Errorf("expected default port %d, got %d", defaultPort, st.Port)
+	}
+}
+
+// openStream dials the server and sends a request with no terminating blank
+// line, so the connection stays active and http.Server.Shutdown blocks on it.
+func openStream(t *testing.T, port int) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	return conn
+}
+
+func requireClosed(t *testing.T, conn net.Conn) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err == nil {
+		t.Error("old connection still open after restart")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Error("old connection was not force-closed")
+	}
+}
+
+func TestRegenerateTokenWithOpenStream(t *testing.T) {
+	port := freePort(t)
+	setup(t, true, port)
+	svc := NewService(NewManager(nil))
+	ctx := context.Background()
+	st, err := svc.SetEnabled(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.mgr.Stop(context.Background()) })
+	oldToken := st.Token
+	conn := openStream(t, port)
+
+	st, err = svc.RegenerateToken(ctx)
+	if err != nil {
+		t.Fatalf("RegenerateToken: %v", err)
+	}
+	if !st.Running {
+		t.Fatalf("server not running after RegenerateToken: %+v", st)
+	}
+	if st.Token == "" || st.Token == oldToken {
+		t.Errorf("token not rotated: old %q new %q", oldToken, st.Token)
+	}
+	requireClosed(t, conn)
+}
+
+func TestSetPortRestartsWithOpenStreamAndValidatesRange(t *testing.T) {
+	portA, portB := freePort(t), freePort(t)
+	setup(t, true, portA)
+	svc := NewService(NewManager(nil))
+	ctx := context.Background()
+	if _, err := svc.SetEnabled(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.mgr.Stop(context.Background()) })
+	conn := openStream(t, portA)
+
+	st, err := svc.SetPort(ctx, portB)
+	if err != nil {
+		t.Fatalf("SetPort: %v", err)
+	}
+	if !st.Running || st.Port != portB || config.GetMCPConfig().Port != portB {
+		t.Fatalf("not restarted on new port %d: %+v (config %d)", portB, st, config.GetMCPConfig().Port)
+	}
+	requireClosed(t, conn)
+
+	for _, bad := range []int{0, 80, 70000} {
+		if _, err := svc.SetPort(ctx, bad); err == nil {
+			t.Errorf("SetPort(%d) succeeded, want range error", bad)
+		}
+		if got := config.GetMCPConfig().Port; got != portB {
+			t.Errorf("SetPort(%d) changed config port to %d", bad, got)
+		}
+	}
+}
+
+func TestStartRemovesStaleDiscoveryOnBindFailure(t *testing.T) {
+	port := freePort(t)
+	setup(t, true, port)
+	squatter, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squatter.Close()
+	if err := os.WriteFile(discoveryPath(), []byte(`{"url":"http://127.0.0.1:1/","token":"old","pid":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewManager(nil).Start(); err == nil {
+		t.Fatal("Start succeeded on an occupied port")
+	}
+	if _, err := os.Stat(discoveryPath()); !os.IsNotExist(err) {
+		t.Errorf("stale mcp.json survived a bind failure: %v", err)
 	}
 }

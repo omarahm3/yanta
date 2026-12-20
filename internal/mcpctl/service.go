@@ -2,6 +2,7 @@ package mcpctl
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 
@@ -44,6 +45,9 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool) (Status, error) 
 
 // SetPort persists a new port and restarts the server if it is running.
 func (s *Service) SetPort(ctx context.Context, port int) (Status, error) {
+	if port < 1024 || port > 65535 {
+		return s.mgr.Status(), fmt.Errorf("mcp: port %d out of range 1024-65535", port)
+	}
 	cfg := config.GetMCPConfig()
 	cfg.Port = port
 	if err := config.SetMCPConfig(cfg); err != nil {

@@ -3,16 +3,23 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"yanta/internal/blocknote"
+	"yanta/internal/blocktype"
+	"yanta/internal/config"
 	"yanta/internal/document"
 	"yanta/internal/journal"
 	"yanta/internal/mcp"
 	"yanta/internal/project"
 	"yanta/internal/search"
 	"yanta/internal/tag"
+
+	"github.com/google/uuid"
 )
 
 // mcpVault adapts Yanta's concrete services to the mcp.Vault interface. It is
@@ -163,6 +170,10 @@ func (m *mcpVault) CreateDocument(ctx context.Context, alias, title, markdown st
 	if err != nil {
 		return "", err
 	}
+	blocks, err = withTitleH1(blocks, title)
+	if err != nil {
+		return "", err
+	}
 	return m.documents.Save(ctx, document.SaveRequest{
 		Path:         "",
 		ProjectAlias: alias,
@@ -177,14 +188,20 @@ func (m *mcpVault) UpdateDocument(ctx context.Context, path string, title, markd
 	if err != nil {
 		return err
 	}
+	isCanvas := doc.File.Kind == document.DocumentKindCanvas
+	if markdown != nil && isCanvas {
+		return fmt.Errorf("cannot set markdown on canvas document %s", path)
+	}
 	req := document.SaveRequest{
 		Path:         path,
 		ProjectAlias: doc.ProjectAlias,
 		Title:        doc.Title,
+		Kind:         doc.File.Kind,
+		Blocks:       doc.File.Blocks,
+		Scene:        doc.File.Scene,
+		Assets:       doc.File.Assets,
 		Tags:         doc.Tags,
-	}
-	if doc.File != nil {
-		req.Blocks = doc.File.Blocks
+		ExpectedHash: document.ComputeFileHash(doc.File),
 	}
 	if title != nil {
 		req.Title = *title
@@ -198,9 +215,21 @@ func (m *mcpVault) UpdateDocument(ctx context.Context, path string, title, markd
 			return err
 		}
 		req.Blocks = blocks
+		if title == nil && isLeadingH1(blocks) {
+			h1, err := h1Text(blocks[0])
+			if err != nil {
+				return err
+			}
+			if h1 != "" {
+				req.Title = h1
+			}
+		}
 	}
-	if req.Blocks == nil {
-		req.Blocks = []document.BlockNoteBlock{}
+	if !isCanvas && (title != nil || markdown != nil) {
+		req.Blocks, err = withTitleH1(req.Blocks, req.Title)
+		if err != nil {
+			return err
+		}
 	}
 	_, err = m.documents.Save(ctx, req)
 	return err
@@ -211,6 +240,9 @@ func (m *mcpVault) MoveDocument(ctx context.Context, path, targetProject string)
 }
 
 func (m *mcpVault) DeleteDocument(ctx context.Context, path string, hard bool) error {
+	if hard && !config.GetMCPConfig().AllowHardDelete {
+		return errors.New("permanent delete is disabled for MCP; set [mcp] allow_hard_delete = true in config.toml")
+	}
 	if hard {
 		return m.documents.HardDelete(ctx, path)
 	}
@@ -218,6 +250,9 @@ func (m *mcpVault) DeleteDocument(ctx context.Context, path string, hard bool) e
 }
 
 func (m *mcpVault) AppendJournal(ctx context.Context, alias, content string, tags []string, date string) (mcp.JournalEntryInfo, error) {
+	if _, err := m.projectCache.GetByAlias(ctx, alias); err != nil {
+		return mcp.JournalEntryInfo{}, fmt.Errorf("project %q not found: %w", alias, err)
+	}
 	var entry *journal.JournalEntry
 	var err error
 	if date == "" {
@@ -254,11 +289,55 @@ func journalEntryInfo(e *journal.JournalEntry) mcp.JournalEntryInfo {
 	}
 }
 
+// withTitleH1 makes blocks[0] a level-1 heading reading title, because the GUI
+// derives the title from that heading and writes it back on the next edit.
+func withTitleH1(blocks []document.BlockNoteBlock, title string) ([]document.BlockNoteBlock, error) {
+	content, err := json.Marshal([]document.BlockNoteContent{{Type: "text", Text: title, Styles: map[string]any{}}})
+	if err != nil {
+		return nil, err
+	}
+	if isLeadingH1(blocks) {
+		out := slices.Clone(blocks)
+		out[0].Content = content
+		return out, nil
+	}
+	h1 := document.BlockNoteBlock{
+		ID:      uuid.NewString(),
+		Type:    blocktype.Heading,
+		Props:   map[string]any{"level": float64(1)},
+		Content: content,
+	}
+	return append([]document.BlockNoteBlock{h1}, blocks...), nil
+}
+
+func isLeadingH1(blocks []document.BlockNoteBlock) bool {
+	return len(blocks) > 0 && blocks[0].Type == blocktype.Heading && blocks[0].Props["level"] == float64(1)
+}
+
+func h1Text(blk document.BlockNoteBlock) (string, error) {
+	if len(blk.Content) == 0 {
+		return "", nil
+	}
+	var content []document.BlockNoteContent
+	if err := json.Unmarshal(blk.Content, &content); err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	for _, c := range content {
+		sb.WriteString(c.Text)
+	}
+	return strings.TrimSpace(sb.String()), nil
+}
+
 // markdownToDocBlocks converts Markdown to document.BlockNoteBlock via the
 // blocknote codec. The two block types share an identical JSON shape, so the
 // bridge is a single marshal/unmarshal round-trip.
 func markdownToDocBlocks(md string) ([]document.BlockNoteBlock, error) {
-	raw, err := json.Marshal(blocknote.MarkdownToBlocks(md))
+	bb, err := blocknote.MarkdownToBlocks(md)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(bb)
 	if err != nil {
 		return nil, err
 	}

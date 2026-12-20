@@ -13,16 +13,19 @@
 // numberedListItem, checkListItem, quote, image, file, table; and the inline
 // styles bold, italic, code, strike plus links. It is intentionally a pragmatic
 // subset aimed at agent-authored content, not a full CommonMark implementation.
-// Notably: nested lists are flattened on the Markdown->blocks path, and
-// multi-line paragraphs are joined with a single space (Markdown soft-break
-// semantics).
+// Notably: multi-line paragraphs are joined with a single space (Markdown
+// soft-break semantics), and a line that is exactly ![caption](url) becomes an
+// image block, so images round-trip; file blocks come back as plain links.
 package blocknote
 
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"yanta/internal/blocktype"
 
@@ -55,6 +58,7 @@ var (
 	numRe      = regexp.MustCompile(`^(\d+)\.\s+(.*)$`)
 	thematicRe = regexp.MustCompile(`^(-{3,}|\*{3,}|_{3,})$`)
 	tableSepRe = regexp.MustCompile(`^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?$`)
+	imageRe    = regexp.MustCompile(`^!\[([^\]]*)\]\((\S+)\)$`)
 )
 
 // mdNode is a scratch tree node used while parsing so nested list items can be
@@ -84,10 +88,19 @@ func leadingIndent(line string) int {
 // non-nil slice (empty for empty input) so it satisfies BlockNote's "blocks
 // cannot be nil" invariant when marshaled into a document. Indented list items
 // are nested under their parent list item; a blank-line-separated paragraph (or
-// any non-list block) resets the current list nesting.
-func MarkdownToBlocks(md string) []Block {
+// any non-list block) resets the current list nesting. It fails on a link whose
+// URL scheme is not allowed (see checkHref).
+func MarkdownToBlocks(md string) ([]Block, error) {
 	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
 	roots := []*mdNode{}
+
+	var firstErr error
+	keep := func(b Block, err error) Block {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		return b
+	}
 
 	type frame struct {
 		indent int
@@ -100,7 +113,7 @@ func MarkdownToBlocks(md string) []Block {
 		if len(para) == 0 {
 			return
 		}
-		roots = append(roots, &mdNode{block: inlineBlock(blocktype.Paragraph, nil, strings.Join(para, " "))})
+		roots = append(roots, &mdNode{block: keep(inlineBlock(blocktype.Paragraph, nil, strings.Join(para, " ")))})
 		para = nil
 		stack = stack[:0] // a paragraph separates lists
 	}
@@ -154,7 +167,7 @@ func MarkdownToBlocks(md string) []Block {
 			if level > 3 { // BlockNote headings support levels 1-3
 				level = 3
 			}
-			addRoot(inlineBlock(blocktype.Heading, map[string]any{"level": level}, m[2]))
+			addRoot(keep(inlineBlock(blocktype.Heading, map[string]any{"level": level}, m[2])))
 			i++
 
 		case thematicRe.MatchString(line):
@@ -172,7 +185,7 @@ func MarkdownToBlocks(md string) []Block {
 				rows = append(rows, splitTableRow(t))
 				i++
 			}
-			addRoot(tableBlock(rows))
+			addRoot(keep(tableBlock(rows)))
 
 		case strings.HasPrefix(line, ">"):
 			flushPara()
@@ -186,22 +199,31 @@ func MarkdownToBlocks(md string) []Block {
 				q = append(q, strings.TrimSpace(strings.TrimPrefix(t, ">")))
 				i++
 			}
-			roots = append(roots, &mdNode{block: inlineBlock(blocktype.Quote, nil, strings.Join(q, " "))})
+			roots = append(roots, &mdNode{block: keep(inlineBlock(blocktype.Quote, nil, strings.Join(q, " ")))})
 
 		case checkRe.MatchString(line): // must precede bulletRe
 			m := checkRe.FindStringSubmatch(line)
 			checked := m[1] == "x" || m[1] == "X"
-			addListItem(indent, inlineBlock(blocktype.CheckListItem, map[string]any{"checked": checked}, m[2]))
+			addListItem(indent, keep(inlineBlock(blocktype.CheckListItem, map[string]any{"checked": checked}, m[2])))
 			i++
 
 		case bulletRe.MatchString(line):
 			m := bulletRe.FindStringSubmatch(line)
-			addListItem(indent, inlineBlock(blocktype.BulletListItem, nil, m[1]))
+			addListItem(indent, keep(inlineBlock(blocktype.BulletListItem, nil, m[1])))
 			i++
 
 		case numRe.MatchString(line):
 			m := numRe.FindStringSubmatch(line)
-			addListItem(indent, inlineBlock(blocktype.NumberedListItem, nil, m[2]))
+			addListItem(indent, keep(inlineBlock(blocktype.NumberedListItem, nil, m[2])))
+			i++
+
+		case imageRe.MatchString(line):
+			m := imageRe.FindStringSubmatch(line)
+			addRoot(keep(Block{
+				ID:    uuid.NewString(),
+				Type:  blocktype.Image,
+				Props: map[string]any{"url": m[2], "caption": m[1]},
+			}, checkHref(m[2])))
 			i++
 
 		default:
@@ -210,7 +232,10 @@ func MarkdownToBlocks(md string) []Block {
 		}
 	}
 	flushPara()
-	return flattenNodes(roots)
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return flattenNodes(roots), nil
 }
 
 // BlocksToMarkdown renders BlockNote blocks back to Markdown.
@@ -277,13 +302,17 @@ func renderBlocks(b *strings.Builder, blocks []Block, depth int) {
 
 // --- block builders ---
 
-func inlineBlock(typ string, props map[string]any, text string) Block {
+func inlineBlock(typ string, props map[string]any, text string) (Block, error) {
+	items, err := parseInline(text)
+	if err != nil {
+		return Block{}, err
+	}
 	return Block{
 		ID:      uuid.NewString(),
 		Type:    typ,
 		Props:   props,
-		Content: marshalInline(parseInline(text)),
-	}
+		Content: marshalInline(items),
+	}, nil
 }
 
 func codeBlock(lang, code string) Block {
@@ -333,7 +362,7 @@ func splitTableRow(line string) []string {
 
 // tableBlock builds a BlockNote table block from parsed rows of cell text. The
 // first row is treated as the header. Cell text is parsed for inline styles.
-func tableBlock(rows [][]string) Block {
+func tableBlock(rows [][]string) (Block, error) {
 	cols := 0
 	for _, r := range rows {
 		if len(r) > cols {
@@ -349,9 +378,13 @@ func tableBlock(rows [][]string) Block {
 			if c < len(r) {
 				text = r[c]
 			}
+			items, err := parseInline(text)
+			if err != nil {
+				return Block{}, err
+			}
 			cells = append(cells, map[string]any{
 				"type":    "tableCell",
-				"content": parseInline(text),
+				"content": items,
 				"props":   map[string]any{},
 			})
 		}
@@ -363,13 +396,13 @@ func tableBlock(rows [][]string) Block {
 		"rows":         jsonRows,
 	})
 	if err != nil {
-		return inlineBlock(blocktype.Paragraph, nil, "")
+		return Block{}, err
 	}
 	return Block{
 		ID:      uuid.NewString(),
 		Type:    blocktype.Table,
 		Content: content,
-	}
+	}, nil
 }
 
 func marshalInline(items []Inline) json.RawMessage {
@@ -385,7 +418,7 @@ func marshalInline(items []Inline) json.RawMessage {
 
 // --- inline parsing (Markdown -> []Inline) ---
 
-func parseInline(s string) []Inline {
+func parseInline(s string) ([]Inline, error) {
 	out := []Inline{}
 	var buf strings.Builder
 	flush := func() {
@@ -405,30 +438,49 @@ func parseInline(s string) []Inline {
 				continue
 			}
 		case s[i] == '[':
-			if label, url, n, ok := matchLink(s[i:]); ok {
+			if label, href, n, ok := matchLink(s[i:]); ok {
+				if err := checkHref(href); err != nil {
+					return nil, err
+				}
+				content, err := parseInline(label)
+				if err != nil {
+					return nil, err
+				}
 				flush()
-				out = append(out, Inline{Type: "link", Href: url, Content: parseInline(label)})
+				out = append(out, Inline{Type: "link", Href: href, Content: content})
 				i += n
 				continue
 			}
 		case strings.HasPrefix(s[i:], "**"):
 			if inner, n, ok := matchDelim(s[i:], "**"); ok {
+				items, err := parseInline(inner)
+				if err != nil {
+					return nil, err
+				}
 				flush()
-				out = append(out, applyStyle(parseInline(inner), "bold")...)
+				out = append(out, applyStyle(items, "bold")...)
 				i += n
 				continue
 			}
 		case strings.HasPrefix(s[i:], "~~"):
 			if inner, n, ok := matchDelim(s[i:], "~~"); ok {
+				items, err := parseInline(inner)
+				if err != nil {
+					return nil, err
+				}
 				flush()
-				out = append(out, applyStyle(parseInline(inner), "strike")...)
+				out = append(out, applyStyle(items, "strike")...)
 				i += n
 				continue
 			}
 		case s[i] == '*' || s[i] == '_':
-			if inner, n, ok := matchDelim(s[i:], string(s[i])); ok {
+			if inner, n, ok := matchDelim(s[i:], string(s[i])); ok && (s[i] == '*' || !intraword(s, i, n)) {
+				items, err := parseInline(inner)
+				if err != nil {
+					return nil, err
+				}
 				flush()
-				out = append(out, applyStyle(parseInline(inner), "italic")...)
+				out = append(out, applyStyle(items, "italic")...)
 				i += n
 				continue
 			}
@@ -437,7 +489,33 @@ func parseInline(s string) []Inline {
 		i++
 	}
 	flush()
-	return out
+	return out, nil
+}
+
+// intraword reports whether the delimiter run s[i:i+n] touches a letter or
+// digit on the outside, as in snake_case_names, where '_' is literal.
+func intraword(s string, i, n int) bool {
+	prev, _ := utf8.DecodeLastRuneInString(s[:i])
+	next, _ := utf8.DecodeRuneInString(s[i+n:])
+	return isWordRune(prev) || isWordRune(next)
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// checkHref allows only links that cannot run code or read local files when a
+// surface renders them.
+func checkHref(href string) error {
+	u, err := url.Parse(href)
+	if err != nil {
+		return fmt.Errorf("invalid link URL %q: %w", href, err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "", "http", "https", "mailto":
+		return nil
+	}
+	return fmt.Errorf("link URL %q uses disallowed scheme %q (allowed: http, https, mailto, or a relative path)", href, u.Scheme)
 }
 
 // matchDelim matches s[0:] against a balanced pair of delim, returning the inner
@@ -454,18 +532,27 @@ func matchDelim(s, delim string) (string, int, bool) {
 	return rest[:idx], len(delim)*2 + idx, true
 }
 
-// matchLink matches a `[label](url)` link at the start of s.
-func matchLink(s string) (label, url string, n int, ok bool) {
+// matchLink matches a `[label](href)` link at the start of s. The href ends at
+// the ')' that balances its parentheses.
+func matchLink(s string) (label, href string, n int, ok bool) {
 	closeB := strings.IndexByte(s, ']')
 	if closeB < 1 || closeB+1 >= len(s) || s[closeB+1] != '(' {
 		return "", "", 0, false
 	}
 	rest := s[closeB+2:]
-	closeP := strings.IndexByte(rest, ')')
-	if closeP < 0 {
-		return "", "", 0, false
+	depth := 0
+	for j := 0; j < len(rest); j++ {
+		switch rest[j] {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return s[1:closeB], rest[:j], closeB + 2 + j + 1, true
+			}
+			depth--
+		}
 	}
-	return s[1:closeB], rest[:closeP], closeB + 2 + closeP + 1, true
+	return "", "", 0, false
 }
 
 func applyStyle(items []Inline, style string) []Inline {
@@ -507,7 +594,9 @@ func inlineToMarkdown(items []Inline) string {
 }
 
 // styleWrap wraps text with Markdown markers. Order matters for round-tripping:
-// code innermost, then strike, italic, and bold outermost.
+// code innermost, then strike, italic, and bold outermost. Italic uses '*' so it
+// survives intraword, except inside bold, where '***' would misparse and the
+// surrounding '**' keeps '_' from touching a word character.
 func styleWrap(text string, styles map[string]any) string {
 	t := text
 	if boolFrom(styles, blocktype.StyleCode) {
@@ -517,7 +606,11 @@ func styleWrap(text string, styles map[string]any) string {
 		t = "~~" + t + "~~"
 	}
 	if boolFrom(styles, blocktype.StyleItalic) {
-		t = "_" + t + "_"
+		marker := "*"
+		if boolFrom(styles, blocktype.StyleBold) {
+			marker = "_"
+		}
+		t = marker + t + marker
 	}
 	if boolFrom(styles, blocktype.StyleBold) {
 		t = "**" + t + "**"

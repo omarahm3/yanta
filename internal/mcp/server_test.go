@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,6 +24,7 @@ type fakeVault struct {
 
 	createdAlias, createdTitle, createdMD string
 	createdTags                           []string
+	movedTarget, journalAlias             string
 	updatedPath                           string
 	updatedTitle, updatedMD               *string
 	updatedTags                           *[]string
@@ -54,20 +56,22 @@ func (f *fakeVault) CreateDocument(_ context.Context, alias, title, md string, t
 	if f.err != nil {
 		return "", f.err
 	}
-	return "projects/@" + alias + "/doc-new.json", nil
+	return "projects/" + alias + "/doc-new.json", nil
 }
 func (f *fakeVault) UpdateDocument(_ context.Context, path string, title, md *string, tags *[]string) error {
 	f.updatedPath, f.updatedTitle, f.updatedMD, f.updatedTags = path, title, md, tags
 	return f.err
 }
 func (f *fakeVault) MoveDocument(_ context.Context, _, target string) (string, error) {
+	f.movedTarget = target
 	if f.err != nil {
 		return "", f.err
 	}
-	return "projects/@" + target + "/doc-moved.json", nil
+	return "projects/" + target + "/doc-moved.json", nil
 }
 func (f *fakeVault) DeleteDocument(_ context.Context, _ string, _ bool) error { return f.err }
-func (f *fakeVault) AppendJournal(_ context.Context, _, content string, tags []string, _ string) (JournalEntryInfo, error) {
+func (f *fakeVault) AppendJournal(_ context.Context, alias, content string, tags []string, _ string) (JournalEntryInfo, error) {
+	f.journalAlias = alias
 	if f.err != nil {
 		return JournalEntryInfo{}, f.err
 	}
@@ -124,11 +128,18 @@ func TestHandleCreateDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fv.createdAlias != "work" || fv.createdTitle != "Note" || fv.createdMD != "# Hi" {
+	if fv.createdAlias != "@work" || fv.createdTitle != "Note" || fv.createdMD != "# Hi" {
 		t.Errorf("create not forwarded: %+v", fv)
 	}
 	if ref.Path == "" {
 		t.Error("expected a path in the result")
+	}
+
+	if _, _, err := s.handleCreateDocument(context.Background(), nil, createDocumentArgs{ProjectAlias: "@work", Title: "Note"}); err != nil {
+		t.Fatal(err)
+	}
+	if fv.createdAlias != "@work" {
+		t.Errorf("alias with @ should forward unchanged, got %q", fv.createdAlias)
 	}
 
 	if _, _, err := s.handleCreateDocument(context.Background(), nil, createDocumentArgs{Title: "x"}); err == nil {
@@ -157,10 +168,14 @@ func TestHandleUpdateDocument_RequiresAField(t *testing.T) {
 }
 
 func TestHandleAppendJournal(t *testing.T) {
-	s := NewServer(&fakeVault{}, "test")
+	fv := &fakeVault{}
+	s := NewServer(fv, "test")
 	_, entry, err := s.handleAppendJournal(context.Background(), nil, appendJournalArgs{ProjectAlias: "work", Content: "did a thing"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if fv.journalAlias != "@work" {
+		t.Errorf("journal alias = %q, want @work", fv.journalAlias)
 	}
 	if entry.ID == "" || entry.Content != "did a thing" {
 		t.Errorf("unexpected entry: %+v", entry)
@@ -168,6 +183,24 @@ func TestHandleAppendJournal(t *testing.T) {
 
 	if _, _, err := s.handleAppendJournal(context.Background(), nil, appendJournalArgs{ProjectAlias: "work"}); err == nil {
 		t.Error("expected error for empty content")
+	}
+}
+
+func TestHandleMoveDocumentCanonicalizesTarget(t *testing.T) {
+	for _, target := range []string{"work", "@work"} {
+		fv := &fakeVault{}
+		s := NewServer(fv, "test")
+		res, out, err := s.handleMoveDocument(context.Background(), nil, moveDocumentArgs{Path: "projects/@a/doc-1.json", TargetProject: target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fv.movedTarget != "@work" {
+			t.Errorf("target %q forwarded as %q, want @work", target, fv.movedTarget)
+		}
+		msg := res.Content[0].(*mcp.TextContent).Text
+		if strings.Contains(msg, "@@") || strings.Contains(out.Message, "@@") {
+			t.Errorf("double @ in result: %q / %q", msg, out.Message)
+		}
 	}
 }
 
