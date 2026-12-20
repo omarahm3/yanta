@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"encoding/base64"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -648,5 +649,55 @@ func TestChunkedUploadManager_SessionCleanup(t *testing.T) {
 	_, ok := mgr.sessions.Load("test-id")
 	if ok {
 		t.Error("Expected session to be cleaned up after timeout")
+	}
+}
+
+func TestFinalizeChunkedUpload_SniffedExtension(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	vault := &testVault{root: t.TempDir()}
+	svc := NewService(ServiceConfig{
+		DB:          db,
+		Store:       NewStore(db),
+		Vault:       vault,
+		SyncManager: git.NewMockSyncManager(),
+	})
+
+	ctx := context.Background()
+	png := minimalPNG()
+
+	startResp, err := svc.StartChunkedUpload(ctx, StartChunkedUploadRequest{
+		ProjectAlias: "@test",
+		Filename:     "IMG_0001.heic",
+		TotalSize:    int64(len(png)),
+		TotalChunks:  1,
+		MimeType:     "image/heic",
+	})
+	if err != nil {
+		t.Fatalf("StartChunkedUpload failed: %v", err)
+	}
+
+	if _, err := svc.UploadChunk(ctx, UploadChunkRequest{
+		UploadID:   startResp.UploadID,
+		ChunkIndex: 0,
+		Data:       base64.StdEncoding.EncodeToString(png),
+	}); err != nil {
+		t.Fatalf("UploadChunk failed: %v", err)
+	}
+
+	resp, err := svc.FinalizeChunkedUpload(ctx, startResp.UploadID)
+	if err != nil {
+		t.Fatalf("FinalizeChunkedUpload failed: %v", err)
+	}
+
+	if resp.Ext != ".png" {
+		t.Errorf("Expected .png extension, got %s", resp.Ext)
+	}
+	if !strings.HasSuffix(resp.URL, resp.Hash+".png") {
+		t.Errorf("Expected URL to end with %s.png, got %s", resp.Hash, resp.URL)
+	}
+	if _, err := ReadAsset(vault, "@test", resp.Hash, ".png"); err != nil {
+		t.Errorf("ReadAsset failed: %v", err)
 	}
 }
