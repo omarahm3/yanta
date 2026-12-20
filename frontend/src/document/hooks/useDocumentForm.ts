@@ -24,6 +24,7 @@ export const useDocumentForm = (initialData?: DocumentFormData) => {
 	);
 	const formDataRef = useRef(formData);
 	const [hasChanges, setHasChanges] = useState(false);
+	const [formGeneration, setFormGeneration] = useState(0);
 
 	const applyFormData = useCallback((next: DocumentFormData) => {
 		formDataRef.current = next;
@@ -124,18 +125,22 @@ export const useDocumentForm = (initialData?: DocumentFormData) => {
 
 			applyFormData({ ...data, title });
 			setHasChanges(false);
+			setFormGeneration((g) => g + 1);
 		},
 		[applyFormData],
 	);
 
-	const resetChanges = useCallback(() => {
-		setHasChanges(false);
+	const resetChanges = useCallback((saved: DocumentFormData) => {
+		if (formDataRef.current === saved) {
+			setHasChanges(false);
+		}
 	}, []);
 
 	const getFormData = useCallback(() => formData, [formData]);
 
 	return {
 		formData,
+		formGeneration,
 		hasChanges,
 		setTitle,
 		setBlocks,
