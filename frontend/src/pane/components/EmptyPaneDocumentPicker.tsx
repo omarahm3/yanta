@@ -1,12 +1,12 @@
 import { FileText, Search } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useMergedConfig } from "@/config/usePreferencesOverrides";
-import { useProjectContext } from "../../project";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchIndexStore } from "../../search-index/searchIndex.store";
 import { type RecentDocument, useRecentDocuments } from "../../shared/hooks";
-import { DocumentServiceWrapper } from "../../shared/services/DocumentService";
 import { cn } from "../../shared/utils/cn";
 import { formatRelativeTimeFromTimestamp } from "../../shared/utils/date";
 import { usePaneLayout } from "..";
+
+const MAX_SEARCH_RESULTS = 20;
 
 interface DisplayItem {
 	path: string;
@@ -39,55 +39,30 @@ export const EmptyPaneDocumentPicker: React.FC<EmptyPaneDocumentPickerProps> = (
 }) => {
 	const [query, setQuery] = useState("");
 	const [highlightedIndex, setHighlightedIndex] = useState(0);
-	const [searchResults, setSearchResults] = useState<DisplayItem[]>([]);
 	const inputRef = useRef<HTMLInputElement>(null);
-	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	const { timeouts } = useMergedConfig();
-	const { recentDocuments, removeRecentDocument } = useRecentDocuments();
-	const { projects } = useProjectContext();
-	const { openDocumentInPane, setActivePane, activePaneId } = usePaneLayout();
+	const { recentDocuments } = useRecentDocuments();
+	const docsById = useSearchIndexStore((s) => s.docsById);
+	const { openDocumentInPane, activePaneId } = usePaneLayout();
 
-	const projectsRef = useRef(projects);
-	projectsRef.current = projects;
-	const recentDocumentsRef = useRef(recentDocuments);
-	recentDocumentsRef.current = recentDocuments;
-	const removeRecentDocumentRef = useRef(removeRecentDocument);
-	removeRecentDocumentRef.current = removeRecentDocument;
-
-	const [validPaths, setValidPaths] = useState<Set<string> | null>(null);
-
-	useEffect(() => {
-		let cancelled = false;
-		async function validateRecents() {
-			const paths = new Set<string>();
-			const results = await Promise.all(
-				projectsRef.current.map((p) => DocumentServiceWrapper.listByProject(p.alias).catch(() => [])),
-			);
-			for (const docs of results) {
-				for (const doc of docs) {
-					paths.add(doc.path);
-				}
-			}
-			if (cancelled) return;
-			setValidPaths(paths);
-			for (const d of recentDocumentsRef.current) {
-				if (!paths.has(d.path)) {
-					removeRecentDocumentRef.current(d.path);
-				}
-			}
+	const searchResults = useMemo<DisplayItem[]>(() => {
+		if (query === "") return [];
+		const lowerQuery = query.toLowerCase();
+		const results: DisplayItem[] = [];
+		for (const doc of docsById.values()) {
+			if (doc.type !== "document" || !doc.title.toLowerCase().includes(lowerQuery)) continue;
+			results.push({
+				path: doc.id,
+				title: doc.title,
+				projectAlias: doc.projectAlias,
+				lastOpened: new Date(doc.updated).getTime(),
+			});
+			if (results.length === MAX_SEARCH_RESULTS) break;
 		}
-		validateRecents();
-		return () => {
-			cancelled = true;
-		};
-	}, []);
+		return results;
+	}, [query, docsById]);
 
-	const filteredRecents = validPaths
-		? recentDocuments.filter((d) => validPaths.has(d.path)).map(recentToDisplayItem)
-		: recentDocuments.map(recentToDisplayItem);
-
-	const displayItems = query === "" ? filteredRecents : searchResults;
+	const displayItems = query === "" ? recentDocuments.map(recentToDisplayItem) : searchResults;
 
 	useEffect(() => {
 		if (activePaneId === paneId) {
@@ -95,78 +70,12 @@ export const EmptyPaneDocumentPicker: React.FC<EmptyPaneDocumentPickerProps> = (
 		}
 	}, [activePaneId, paneId]);
 
-	useEffect(() => {
-		const clearDebounceTimer = () => {
-			if (debounceRef.current !== null) {
-				clearTimeout(debounceRef.current);
-				debounceRef.current = null;
-			}
-		};
-
-		if (query === "") {
-			clearDebounceTimer();
-			setSearchResults([]);
-			setHighlightedIndex(0);
-			return;
-		}
-
-		clearDebounceTimer();
-		let cancelled = false;
-
-		debounceRef.current = setTimeout(async () => {
-			const lowerQuery = query.toLowerCase();
-			const allDocs: DisplayItem[] = [];
-
-			const results = await Promise.all(
-				projectsRef.current.map((project) =>
-					DocumentServiceWrapper.listByProject(project.alias).catch(() => []),
-				),
-			);
-
-			for (const docs of results) {
-				for (const doc of docs) {
-					if (doc.title.toLowerCase().includes(lowerQuery)) {
-						allDocs.push({
-							path: doc.path,
-							title: doc.title,
-							projectAlias: doc.projectAlias,
-							lastOpened: doc.updated.getTime(),
-						});
-					}
-				}
-			}
-
-			const seen = new Set<string>();
-			const deduped = allDocs.filter((item) => {
-				if (seen.has(item.path)) return false;
-				seen.add(item.path);
-				return true;
-			});
-
-			if (cancelled) {
-				return;
-			}
-			setSearchResults(deduped.slice(0, 20));
-			setHighlightedIndex(0);
-			debounceRef.current = null;
-		}, timeouts.documentPickerFilterDebounceMs);
-
-		return () => {
-			cancelled = true;
-			if (debounceRef.current !== null) {
-				clearTimeout(debounceRef.current);
-				debounceRef.current = null;
-			}
-		};
-	}, [query, timeouts.documentPickerFilterDebounceMs]);
-
 	const openItem = useCallback(
 		(item: DisplayItem) => {
 			openDocumentInPane(paneId, item.path);
-			setActivePane(paneId);
 			onClose?.();
 		},
-		[paneId, openDocumentInPane, setActivePane, onClose],
+		[paneId, openDocumentInPane, onClose],
 	);
 
 	const handleKeyDown = useCallback(
@@ -223,7 +132,10 @@ export const EmptyPaneDocumentPicker: React.FC<EmptyPaneDocumentPickerProps> = (
 						ref={inputRef}
 						type="text"
 						value={query}
-						onChange={(e) => setQuery(e.target.value)}
+						onChange={(e) => {
+							setQuery(e.target.value);
+							setHighlightedIndex(0);
+						}}
 						placeholder="Search documents..."
 						className="w-full pl-9 pr-3 py-2 text-sm bg-glass-bg/20 backdrop-blur-sm border border-glass-border rounded-md text-text placeholder:text-text-dim/50 focus:outline-none focus:ring-1 focus:ring-accent"
 					/>

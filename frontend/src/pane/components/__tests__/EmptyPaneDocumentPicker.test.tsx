@@ -1,26 +1,25 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { IndexDoc } from "../../../../bindings/yanta/internal/search/models";
+import { useSearchIndexStore } from "../../../search-index/searchIndex.store";
 
 const mockOpenDocumentInPane = vi.fn();
-const mockSetActivePane = vi.fn();
-const { mockListByProject } = vi.hoisted(() => ({
-	mockListByProject: vi.fn((alias: string) => {
-		if (alias === "proj") {
-			return Promise.resolve([
-				{ path: "proj/doc-1", title: "First Document", projectAlias: "proj", updated: new Date() },
-				{ path: "proj/doc-2", title: "Second Document", projectAlias: "proj", updated: new Date() },
-				{ path: "proj/alpha-note", title: "Alpha Note", projectAlias: "proj", updated: new Date() },
-			]);
-		}
-		if (alias === "other") {
-			return Promise.resolve([
-				{ path: "other/doc-3", title: "Third Document", projectAlias: "other", updated: new Date() },
-			]);
-		}
-		return Promise.resolve([]);
-	}),
-}));
+const { mockListByProject } = vi.hoisted(() => ({ mockListByProject: vi.fn() }));
+
+function indexDoc(id: string, title: string, type: "document" | "note" = "document"): IndexDoc {
+	return {
+		id,
+		type,
+		title,
+		headings: "",
+		body: "",
+		code: "",
+		tags: "",
+		projectAlias: id.split("/")[0],
+		updated: "2026-07-01T00:00:00Z",
+	};
+}
 
 let mockRecentDocs = [
 	{
@@ -58,20 +57,10 @@ vi.mock("../../../pane", async (importOriginal) => {
 		...actual,
 		usePaneLayout: () => ({
 			openDocumentInPane: mockOpenDocumentInPane,
-			setActivePane: mockSetActivePane,
 			activePaneId: "pane-1",
 		}),
 	};
 });
-
-vi.mock("../../../project", () => ({
-	useProjectContext: () => ({
-		projects: [
-			{ id: "1", alias: "proj", name: "Project" },
-			{ id: "2", alias: "other", name: "Other" },
-		],
-	}),
-}));
 
 vi.mock("../../../shared/services/DocumentService", () => ({
 	DocumentServiceWrapper: {
@@ -88,16 +77,25 @@ import { EmptyPaneDocumentPicker } from "../EmptyPaneDocumentPicker";
 async function renderPicker(
 	props: Partial<React.ComponentProps<typeof EmptyPaneDocumentPicker>> = {},
 ) {
-	const view = render(<EmptyPaneDocumentPicker paneId="pane-1" {...props} />);
-	await waitFor(() => expect(mockListByProject).toHaveBeenCalledTimes(2));
-	return view;
+	return render(<EmptyPaneDocumentPicker paneId="pane-1" {...props} />);
 }
 
 describe("EmptyPaneDocumentPicker", () => {
 	beforeEach(() => {
 		mockOpenDocumentInPane.mockClear();
-		mockSetActivePane.mockClear();
 		mockListByProject.mockClear();
+		useSearchIndexStore.setState({
+			status: "ready",
+			docsById: new Map(
+				[
+					indexDoc("proj/doc-1", "First Document"),
+					indexDoc("proj/doc-2", "Second Document"),
+					indexDoc("proj/alpha-note", "Alpha Note"),
+					indexDoc("proj/alpha-journal", "Alpha Journal", "note"),
+					indexDoc("other/doc-3", "Third Document"),
+				].map((d) => [d.id, d]),
+			),
+		});
 		mockRecentDocs = [
 			{
 				path: "proj/doc-1",
@@ -142,13 +140,10 @@ describe("EmptyPaneDocumentPicker", () => {
 		const input = screen.getByPlaceholderText("Search documents...");
 		fireEvent.change(input, { target: { value: "Alpha" } });
 
-		await waitFor(() => {
-			expect(screen.getByText("Alpha Note")).toBeInTheDocument();
-		});
-
-		await waitFor(() => {
-			expect(screen.queryByText("First Document")).not.toBeInTheDocument();
-		});
+		expect(screen.getByText("Alpha Note")).toBeInTheDocument();
+		expect(screen.queryByText("Alpha Journal")).not.toBeInTheDocument();
+		expect(screen.queryByText("First Document")).not.toBeInTheDocument();
+		expect(mockListByProject).not.toHaveBeenCalled();
 	});
 
 	it("ArrowDown/ArrowUp navigates the list", async () => {
@@ -194,7 +189,6 @@ describe("EmptyPaneDocumentPicker", () => {
 		fireEvent.keyDown(wrapper, { key: "Enter" });
 
 		expect(mockOpenDocumentInPane).toHaveBeenCalledWith("pane-1", "proj/doc-1");
-		expect(mockSetActivePane).toHaveBeenCalledWith("pane-1");
 	});
 
 	it("click opens document in pane", async () => {
@@ -203,7 +197,6 @@ describe("EmptyPaneDocumentPicker", () => {
 		fireEvent.click(screen.getByText("Second Document"));
 
 		expect(mockOpenDocumentInPane).toHaveBeenCalledWith("pane-1", "proj/doc-2");
-		expect(mockSetActivePane).toHaveBeenCalledWith("pane-1");
 	});
 
 	it("shows drag-over state when isDragOver is true", async () => {

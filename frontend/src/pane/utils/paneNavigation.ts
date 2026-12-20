@@ -44,28 +44,28 @@ export function getPaneInDirection(
 	if (!path || path.length === 0) return null;
 
 	if (direction === "left") {
-		const step = path.find((s) => s.split.direction === "horizontal" && s.childIndex === 1);
+		const step = path.findLast((s) => s.split.direction === "horizontal" && s.childIndex === 1);
 		if (!step) return null;
 		const leftSubtree = step.split.children[0];
 		const leaves = getLeaves(leftSubtree);
 		return leaves.at(-1)?.id ?? null;
 	}
 	if (direction === "right") {
-		const step = path.find((s) => s.split.direction === "horizontal" && s.childIndex === 0);
+		const step = path.findLast((s) => s.split.direction === "horizontal" && s.childIndex === 0);
 		if (!step) return null;
 		const rightSubtree = step.split.children[1];
 		const leaves = getLeaves(rightSubtree);
 		return leaves[0]?.id ?? null;
 	}
 	if (direction === "up") {
-		const step = path.find((s) => s.split.direction === "vertical" && s.childIndex === 1);
+		const step = path.findLast((s) => s.split.direction === "vertical" && s.childIndex === 1);
 		if (!step) return null;
 		const topSubtree = step.split.children[0];
 		const leaves = getLeaves(topSubtree);
 		return leaves.at(-1)?.id ?? null;
 	}
 	if (direction === "down") {
-		const step = path.find((s) => s.split.direction === "vertical" && s.childIndex === 0);
+		const step = path.findLast((s) => s.split.direction === "vertical" && s.childIndex === 0);
 		if (!step) return null;
 		const bottomSubtree = step.split.children[1];
 		const leaves = getLeaves(bottomSubtree);

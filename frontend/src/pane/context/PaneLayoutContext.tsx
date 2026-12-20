@@ -7,7 +7,7 @@ import {
 	loadPaneLayout,
 	usePanePersistence,
 } from "../hooks/usePanePersistence";
-import type { PaneLayoutState, ScrollPosition, SplitDirection } from "../types";
+import type { PaneLayoutState, SplitDirection } from "../types";
 import { createDefaultPaneLayout } from "../types";
 import {
 	closePane as closePaneUtil,
@@ -18,30 +18,36 @@ import {
 	resizePane as resizePaneUtil,
 	splitPane as splitPaneUtil,
 	swapPaneDocuments as swapPaneDocumentsUtil,
-	updateScrollPosition as updateScrollPositionUtil,
 } from "../utils/paneLayoutUtils";
 
 // --- Action Types ---
 
 type PaneLayoutAction =
 	| { type: "SPLIT_PANE"; paneId: string; direction: SplitDirection }
-	| {
-			type: "SPLIT_AND_OPEN_DOCUMENT";
-			paneId: string;
-			direction: SplitDirection;
-			documentPath: string;
-	  }
+	| { type: "SPLIT_AND_OPEN_DOCUMENT"; direction: SplitDirection; documentPath: string }
 	| { type: "CLOSE_PANE"; paneId: string }
 	| { type: "RESIZE_PANE"; splitId: string; sizes: [number, number] }
 	| { type: "OPEN_DOCUMENT"; paneId: string; documentPath: string | null }
 	| { type: "SET_ACTIVE_PANE"; paneId: string }
 	| { type: "MOVE_DOCUMENT"; sourcePaneId: string; targetPaneId: string }
 	| { type: "SWAP_DOCUMENTS"; paneIdA: string; paneIdB: string }
-	| { type: "UPDATE_SCROLL_POSITION"; paneId: string; scrollPosition: ScrollPosition }
 	| { type: "RESTORE_LAYOUT"; state: PaneLayoutState }
 	| { type: "RESET_LAYOUT"; primaryDocumentPath?: string | null };
 
 // --- Reducer ---
+
+function focusLeafHoldingDocument(
+	state: PaneLayoutState,
+	documentPath: string | null,
+	exceptPaneId: string | null,
+): PaneLayoutState | null {
+	if (documentPath === null) return null;
+	const existing = getLeaves(state.root).find(
+		(l) => l.documentPath === documentPath && l.id !== exceptPaneId,
+	);
+	if (!existing) return null;
+	return existing.id === state.activePaneId ? state : { ...state, activePaneId: existing.id };
+}
 
 function paneLayoutReducer(state: PaneLayoutState, action: PaneLayoutAction): PaneLayoutState {
 	switch (action.type) {
@@ -59,16 +65,24 @@ function paneLayoutReducer(state: PaneLayoutState, action: PaneLayoutAction): Pa
 		case "SPLIT_AND_OPEN_DOCUMENT": {
 			// Split and open the document in the newly created pane in one atomic
 			// update, so no follow-up effect can open it in the wrong pane.
-			const splitRoot = splitPaneUtil(state.root, action.paneId, action.direction);
+			const focused = focusLeafHoldingDocument(state, action.documentPath, null);
+			if (focused) return focused;
+			const activePane = findPane(state.root, state.activePaneId);
+			if (activePane?.type === "leaf" && activePane.documentPath === null) {
+				return {
+					...state,
+					root: openDocumentInPaneUtil(state.root, activePane.id, action.documentPath),
+				};
+			}
+			const splitRoot = splitPaneUtil(state.root, state.activePaneId, action.direction);
 			if (splitRoot === state.root) return state;
 			const oldLeafIds = new Set(getLeaves(state.root).map((l) => l.id));
 			const newPane = getLeaves(splitRoot).find((l) => !oldLeafIds.has(l.id));
-			const targetPaneId = newPane ? newPane.id : action.paneId;
-			const newRoot = openDocumentInPaneUtil(splitRoot, targetPaneId, action.documentPath);
+			if (!newPane) throw new Error("SPLIT_AND_OPEN_DOCUMENT: split produced no new pane");
 			return {
 				...state,
-				root: newRoot,
-				activePaneId: targetPaneId,
+				root: openDocumentInPaneUtil(splitRoot, newPane.id, action.documentPath),
+				activePaneId: newPane.id,
 			};
 		}
 		case "CLOSE_PANE": {
@@ -88,9 +102,11 @@ function paneLayoutReducer(state: PaneLayoutState, action: PaneLayoutAction): Pa
 			return { ...state, root: newRoot };
 		}
 		case "OPEN_DOCUMENT": {
+			const focused = focusLeafHoldingDocument(state, action.documentPath, action.paneId);
+			if (focused) return focused;
 			const newRoot = openDocumentInPaneUtil(state.root, action.paneId, action.documentPath);
 			if (newRoot === state.root) return state;
-			return { ...state, root: newRoot };
+			return { ...state, root: newRoot, activePaneId: action.paneId };
 		}
 		case "SET_ACTIVE_PANE": {
 			if (state.activePaneId === action.paneId) return state;
@@ -109,11 +125,6 @@ function paneLayoutReducer(state: PaneLayoutState, action: PaneLayoutAction): Pa
 		}
 		case "SWAP_DOCUMENTS": {
 			const newRoot = swapPaneDocumentsUtil(state.root, action.paneIdA, action.paneIdB);
-			if (newRoot === state.root) return state;
-			return { ...state, root: newRoot };
-		}
-		case "UPDATE_SCROLL_POSITION": {
-			const newRoot = updateScrollPositionUtil(state.root, action.paneId, action.scrollPosition);
 			if (newRoot === state.root) return state;
 			return { ...state, root: newRoot };
 		}
@@ -138,14 +149,13 @@ export interface PaneLayoutContextValue {
 	layout: PaneLayoutState;
 	activePaneId: string;
 	splitPane: (paneId: string, direction: SplitDirection) => void;
-	splitAndOpenDocument: (paneId: string, direction: SplitDirection, documentPath: string) => void;
+	splitAndOpenDocument: (direction: SplitDirection, documentPath: string) => void;
 	closePane: (paneId: string) => void;
 	resizePane: (splitId: string, sizes: [number, number]) => void;
 	openDocumentInPane: (paneId: string, documentPath: string | null) => void;
 	setActivePane: (paneId: string) => void;
 	moveDocumentBetweenPanes: (sourcePaneId: string, targetPaneId: string) => void;
 	swapPaneDocuments: (paneIdA: string, paneIdB: string) => void;
-	updateScrollPosition: (paneId: string, scrollPosition: ScrollPosition) => void;
 	resetLayout: () => void;
 	loadAndRestoreLayout: (docPath: string) => void;
 }
@@ -177,12 +187,9 @@ export const PaneLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 		dispatch({ type: "SPLIT_PANE", paneId, direction });
 	}, []);
 
-	const splitAndOpenDocument = useCallback(
-		(paneId: string, direction: SplitDirection, documentPath: string) => {
-			dispatch({ type: "SPLIT_AND_OPEN_DOCUMENT", paneId, direction, documentPath });
-		},
-		[],
-	);
+	const splitAndOpenDocument = useCallback((direction: SplitDirection, documentPath: string) => {
+		dispatch({ type: "SPLIT_AND_OPEN_DOCUMENT", direction, documentPath });
+	}, []);
 
 	const closePane = useCallback((paneId: string) => {
 		dispatch({ type: "CLOSE_PANE", paneId });
@@ -206,10 +213,6 @@ export const PaneLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
 	const swapPaneDocuments = useCallback((paneIdA: string, paneIdB: string) => {
 		dispatch({ type: "SWAP_DOCUMENTS", paneIdA, paneIdB });
-	}, []);
-
-	const updateScrollPosition = useCallback((paneId: string, scrollPosition: ScrollPosition) => {
-		dispatch({ type: "UPDATE_SCROLL_POSITION", paneId, scrollPosition });
 	}, []);
 
 	const resetLayout = useCallback(() => {
@@ -239,7 +242,6 @@ export const PaneLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 			setActivePane,
 			moveDocumentBetweenPanes,
 			swapPaneDocuments,
-			updateScrollPosition,
 			resetLayout,
 			loadAndRestoreLayout,
 		}),
@@ -253,7 +255,6 @@ export const PaneLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 			setActivePane,
 			moveDocumentBetweenPanes,
 			swapPaneDocuments,
-			updateScrollPosition,
 			resetLayout,
 			loadAndRestoreLayout,
 		],

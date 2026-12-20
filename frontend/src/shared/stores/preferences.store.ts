@@ -33,7 +33,6 @@ export interface MergedTimeouts {
 	welcomeDelayMs: number;
 	savePersistenceDebounceMs: number;
 	searchDebounceMs: number;
-	documentPickerFilterDebounceMs: number;
 	focusRestoreMs: number;
 	gitErrorDismissMs: number;
 	helpAnnounceDelayMs: number;
