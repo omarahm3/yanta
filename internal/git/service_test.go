@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -894,6 +895,58 @@ func TestGetDiffNameStatus(t *testing.T) {
 	}
 	assert.Equal(t, "A", statusMap["vault/projects/@test/doc-2.json"])
 	assert.Equal(t, "M", statusMap["vault/projects/@test/doc-1.json"])
+}
+
+func TestGetStatus_ConfiguresRepoOncePerService(t *testing.T) {
+	skipIfNoGit(t)
+
+	service := NewService()
+	tempDir := t.TempDir()
+	ctx := context.Background()
+	require.NoError(t, service.Init(ctx, tempDir))
+	configureGitUser(t, tempDir)
+
+	configPath := filepath.Join(tempDir, ".git", "config")
+	_, err := service.GetStatus(ctx, tempDir)
+	require.NoError(t, err)
+	first, err := os.Stat(configPath)
+	require.NoError(t, err)
+
+	time.Sleep(20 * time.Millisecond)
+	_, err = service.GetStatus(ctx, tempDir)
+	require.NoError(t, err)
+	second, err := os.Stat(configPath)
+	require.NoError(t, err)
+
+	assert.Equal(t, first.ModTime(), second.ModTime(), "a second GetStatus on the same service must not rewrite .git/config")
+}
+
+func TestGetDiffNameStatus_RejectsNonHexRefs(t *testing.T) {
+	skipIfNoGit(t)
+
+	service := NewService()
+	tempDir := t.TempDir()
+	ctx := context.Background()
+	require.NoError(t, service.Init(ctx, tempDir))
+	configureGitUser(t, tempDir)
+
+	writeRepoFile(t, tempDir, "vault/projects/@test/doc-1.json", `{"title":"first"}`)
+	require.NoError(t, service.Add(ctx, tempDir, SyncPaths...))
+	require.NoError(t, service.Commit(ctx, tempDir, "initial"))
+	writeRepoFile(t, tempDir, "vault/projects/@test/doc-1.json", `{"title":"second"}`)
+	require.NoError(t, service.Add(ctx, tempDir, SyncPaths...))
+	require.NoError(t, service.Commit(ctx, tempDir, "second"))
+
+	victim := filepath.Join(tempDir, "victim.txt")
+	require.NoError(t, os.WriteFile(victim, []byte("important"), 0o644))
+
+	_, err := service.GetDiffNameStatus(ctx, tempDir, "--output="+tempDir+"/", "/victim.txt")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid commit id")
+
+	content, err := os.ReadFile(victim)
+	require.NoError(t, err)
+	assert.Equal(t, "important", string(content))
 }
 
 func TestNewGitCmd_StripsRepoRedirectEnv(t *testing.T) {
