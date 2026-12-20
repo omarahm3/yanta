@@ -22,7 +22,11 @@ export function registerSaver(save: () => Promise<void>, isDirty: () => boolean)
 /** Flush only editors that actually have unsaved changes (used on quit). */
 export async function flushAllDirty(): Promise<void> {
 	const savers = Array.from(activeSavers).filter((s) => s.isDirty());
-	await Promise.all(savers.map((s) => s.save().catch(() => {})));
+	const results = await Promise.allSettled(savers.map((s) => s.save()));
+	const reasons = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+	if (reasons.length > 0) {
+		throw new AggregateError(reasons, "Failed to flush unsaved documents");
+	}
 }
 
 interface AutoSaveConfig<T> {
@@ -40,7 +44,8 @@ interface AutoSaveReturn {
 	saveState: SaveState;
 	lastSaved: Date | null;
 	saveError: Error | null;
-	saveNow: () => Promise<void>;
+	/** `final` skips the retry timer and rejects on failure (quit flush, export). */
+	saveNow: (final?: boolean) => Promise<void>;
 	hasUnsavedChanges: boolean;
 }
 
@@ -65,7 +70,7 @@ export const useAutoSave = <T>({
 
 	const timeoutRef = useRef<number | null>(null);
 	const retryCountRef = useRef(0);
-	const isSavingRef = useRef(false);
+	const inFlightRef = useRef<Promise<void> | null>(null);
 	const lastValueRef = useRef<T>(value);
 	const lastSavedValueRef = useRef<T>(value);
 	const initialValueRef = useRef<T>(value);
@@ -76,11 +81,13 @@ export const useAutoSave = <T>({
 	const savedStateTimeoutRef = useRef<number | null>(null);
 	const retryTimeoutRef = useRef<number | null>(null);
 	const onSaveRef = useRef(onSave);
-	const prevIsInitializedRef = useRef(isInitialized);
+	const prevIsInitializedRef = useRef(false);
 	const delayRef = useRef(delay);
 	delayRef.current = delay;
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
+	const isInitializedRef = useRef(isInitialized);
+	isInitializedRef.current = isInitialized;
 
 	// Stable per-instance token so this editor's save error is isolated from
 	// other useAutoSave instances (e.g. other panes) in the global store.
@@ -106,10 +113,14 @@ export const useAutoSave = <T>({
 		prevIsInitializedRef.current = isInitialized;
 	}, [isInitialized, value, compareKey]);
 
-	const performSave = useCallback(async (retryCount = 0): Promise<void> => {
-		if (isSavingRef.current) {
+	const performSave = useCallback(async (retryCount = 0, final = false): Promise<void> => {
+		if (inFlightRef.current !== null || !isInitializedRef.current) {
 			return;
 		}
+		let release = () => {};
+		inFlightRef.current = new Promise<void>((resolve) => {
+			release = resolve;
+		});
 
 		// Snapshot the content key being persisted. Edits that arrive while the
 		// save is in flight advance currentKeyRef; marking the *newer* key as
@@ -117,7 +128,6 @@ export const useAutoSave = <T>({
 		const savedKey = currentKeyRef.current;
 		const savedValue = lastValueRef.current;
 
-		isSavingRef.current = true;
 		setSaveState("saving");
 		setSaveError(null);
 
@@ -138,8 +148,6 @@ export const useAutoSave = <T>({
 				savedStateTimeoutRef.current = null;
 			}, timeoutsRef.current.savedStateDisplayMs);
 
-			isSavingRef.current = false;
-
 			// If edits landed during the save, currentKey is now ahead of the key
 			// we persisted — flag dirty and schedule a follow-up save so they land.
 			if (enabledRef.current && currentKeyRef.current !== savedKey) {
@@ -149,7 +157,7 @@ export const useAutoSave = <T>({
 				}
 				timeoutRef.current = window.setTimeout(() => {
 					timeoutRef.current = null;
-					if (!isSavingRef.current) {
+					if (inFlightRef.current === null) {
 						performSave();
 					}
 				}, delayRef.current);
@@ -160,7 +168,7 @@ export const useAutoSave = <T>({
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error("Save failed");
 
-			if (retryCount < timeoutsRef.current.autoSaveMaxRetries) {
+			if (!final && retryCount < timeoutsRef.current.autoSaveMaxRetries) {
 				retryCountRef.current = retryCount + 1;
 				const retryDelay = timeoutsRef.current.autoSaveRetryBaseMs * 2 ** retryCount;
 
@@ -176,23 +184,49 @@ export const useAutoSave = <T>({
 				setSaveState("error");
 				retryCountRef.current = 0;
 				useSaveErrorStore.getState().setError(errorKeyRef.current, error, saveNow);
+				if (final) {
+					throw error;
+				}
 			}
 		} finally {
-			isSavingRef.current = false;
+			inFlightRef.current = null;
+			release();
 		}
 	}, []);
 
-	const saveNow = useCallback(async () => {
-		if (timeoutRef.current) {
-			clearTimeout(timeoutRef.current);
-			timeoutRef.current = null;
-		}
-		await performSave();
-	}, [performSave]);
+	const saveNow = useCallback(
+		async (final = false) => {
+			const clearTimers = () => {
+				if (timeoutRef.current) {
+					clearTimeout(timeoutRef.current);
+					timeoutRef.current = null;
+				}
+				if (retryTimeoutRef.current) {
+					clearTimeout(retryTimeoutRef.current);
+					retryTimeoutRef.current = null;
+				}
+			};
+			clearTimers();
+			if (inFlightRef.current !== null) {
+				while (inFlightRef.current !== null) {
+					await inFlightRef.current;
+				}
+				clearTimers();
+				if (currentKeyRef.current === lastSavedKeyRef.current) {
+					return;
+				}
+			}
+			await performSave(0, final);
+		},
+		[performSave],
+	);
 
 	useEffect(() => {
 		const key = errorKeyRef.current;
-		const unregister = registerSaver(saveNow, () => hasUnsavedChangesRef.current);
+		const unregister = registerSaver(
+			() => saveNow(true),
+			() => hasUnsavedChangesRef.current,
+		);
 		return () => {
 			unregister();
 			// Drop this instance's error when it unmounts so a closed pane can't
@@ -212,13 +246,13 @@ export const useAutoSave = <T>({
 			hasUserMadeChangesRef.current = true;
 		}
 
-		setHasUnsavedChanges(valueChanged);
+		setHasUnsavedChanges(isInitializedRef.current && valueChanged);
 
-		if (!enabled || !valueChanged || !hasUserMadeChangesRef.current) {
+		if (!isInitializedRef.current || !enabled || !valueChanged || !hasUserMadeChangesRef.current) {
 			return;
 		}
 
-		if (isSavingRef.current) {
+		if (inFlightRef.current !== null) {
 			return;
 		}
 
@@ -227,7 +261,7 @@ export const useAutoSave = <T>({
 		}
 
 		timeoutRef.current = window.setTimeout(() => {
-			if (!isSavingRef.current) {
+			if (inFlightRef.current === null) {
 				performSave();
 			}
 			timeoutRef.current = null;
@@ -247,7 +281,7 @@ export const useAutoSave = <T>({
 		}
 
 		const handleBlur = () => {
-			if (hasUnsavedChanges && !isSavingRef.current) {
+			if (hasUnsavedChanges && inFlightRef.current === null) {
 				saveNow();
 			}
 		};

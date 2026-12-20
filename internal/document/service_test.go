@@ -374,6 +374,37 @@ func TestService_Save_Update(t *testing.T) {
 	assert.Contains(t, doc.Tags, "updated")
 }
 
+func TestService_Save_RejectsProjectMismatch(t *testing.T) {
+	service, _, cleanup := setupServiceTestWithTwoProjects(t)
+	defer cleanup()
+
+	path, err := service.Save(context.Background(), SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Original Title",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err, "Create failed")
+
+	_, err = service.Save(context.Background(), SaveRequest{
+		Path:         path,
+		ProjectAlias: "@other",
+		Title:        "Restamped Title",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not match document project")
+
+	doc, err := service.Get(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "Original Title", doc.Title)
+	assert.Equal(t, "@test", doc.ProjectAlias)
+
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "@test", file.Meta.Project)
+	assert.Equal(t, "Original Title", file.Meta.Title)
+}
+
 func TestService_Save_EmptyProjectAlias(t *testing.T) {
 	service, _, cleanup := setupServiceTest(t)
 	defer cleanup()

@@ -22,10 +22,11 @@ interface UseDocumentPersistenceProps {
 	hasChanges: boolean;
 	currentProject: Project | null | undefined;
 	documentPath?: string;
+	documentProjectAlias?: string;
 	isEditMode: boolean;
 	isLoading: boolean;
 	shouldAutoSave: boolean;
-	resetChanges: () => void;
+	resetChanges: (saved: DocumentFormData) => void;
 	onAutoSaveComplete: () => void;
 	isEditorReady?: boolean;
 	onNewDocumentSaved?: () => void;
@@ -39,6 +40,8 @@ export const useDocumentPersistence = ({
 	hasChanges,
 	currentProject,
 	documentPath,
+	documentProjectAlias,
+	isEditMode,
 	isLoading,
 	shouldAutoSave,
 	resetChanges,
@@ -51,6 +54,7 @@ export const useDocumentPersistence = ({
 }: UseDocumentPersistenceProps) => {
 	const latestFormRef = useRef(formData);
 	const currentDocumentPathRef = useRef(documentPath);
+	const documentProjectAliasRef = useRef(documentProjectAlias);
 	const savingChainRef = useRef<Promise<void>>(Promise.resolve());
 
 	// MRG-324: Compute blocks hash asynchronously to avoid blocking paint on every keystroke.
@@ -94,16 +98,24 @@ export const useDocumentPersistence = ({
 		currentDocumentPathRef.current = documentPath;
 	}, [documentPath]);
 
+	useEffect(() => {
+		documentProjectAliasRef.current = documentProjectAlias;
+	}, [documentProjectAlias]);
+
 	const { save } = useAutoDocumentSaver();
 
 	const doSave = useCallback(async () => {
-		if (!currentProject) {
-			return;
+		const currentPath = currentDocumentPathRef.current;
+		const projectAlias = currentPath ? documentProjectAliasRef.current : currentProject?.alias;
+		if (!projectAlias) {
+			throw new Error(currentPath ? `No project known for ${currentPath}` : "No project selected");
+		}
+		if (isEditMode && !documentHash) {
+			throw new Error("Document hash not loaded; refusing to save over the file");
 		}
 
 		try {
 			const currentFormData = latestFormRef.current;
-			const currentPath = currentDocumentPathRef.current;
 			const isNewDocument = !currentPath;
 
 			const savedPath = await save({
@@ -111,7 +123,7 @@ export const useDocumentPersistence = ({
 				blocks: currentFormData.blocks,
 				tags: currentFormData.tags,
 				documentPath: currentPath,
-				projectAlias: currentProject.alias,
+				projectAlias,
 				expectedHash: documentHash || undefined,
 				kind: currentFormData.kind,
 				scene: currentFormData.scene,
@@ -119,10 +131,11 @@ export const useDocumentPersistence = ({
 			});
 
 			if (savedPath) {
-				resetChanges();
+				resetChanges(currentFormData);
 
 				if (isNewDocument) {
 					currentDocumentPathRef.current = savedPath;
+					documentProjectAliasRef.current = projectAlias;
 					onNewDocumentSaved?.();
 				}
 
@@ -137,13 +150,14 @@ export const useDocumentPersistence = ({
 			const message = err instanceof Error ? err.message : String(err);
 			if (message.includes("ERR_CONFLICT")) {
 				onConflict?.();
-				return;
+			} else {
+				BackendLogger.error("Save failed:", err);
 			}
-			BackendLogger.error("Save failed:", err);
 			throw err;
 		}
 	}, [
 		currentProject,
+		isEditMode,
 		save,
 		resetChanges,
 		onNewDocumentSaved,
@@ -171,23 +185,19 @@ export const useDocumentPersistence = ({
 		}
 	}, [shouldAutoSave, currentProject, isLoading, handleSave, onAutoSaveComplete]);
 
-	// Canvas edits change the scene, not blocks/title/tags. Without a scene
-	// signature here, useAutoSave sees "no change" and shows "saved" while the
-	// drawing is actually dirty. Build a compact id:version digest rather than
-	// JSON.stringify-ing every element: Excalidraw bumps an element's `version`
-	// (and marks deletes with isDeleted + a version bump) on any mutation, so this
-	// captures adds/edits/deletes while avoiding serializing all element geometry
-	// on the render hot path for large drawings.
+	// Canvas edits change the scene, not blocks/title/tags, so fold a scene digest
+	// into the compare key. Excalidraw re-rolls an element's versionNonce on every
+	// mutation (deletes included), so a djb2 fold over the nonces, prefixed with the
+	// element count, detects any edit. Same algorithm as Excalidraw's
+	// hashElementsVersion, inlined to keep the lazy canvas chunk out of this bundle.
 	const sceneKey = useMemo(() => {
 		const elements = formData.scene?.elements;
 		if (!elements || elements.length === 0) return "";
-		let key = "";
+		let hash = 5381;
 		for (const el of elements) {
-			const id = (el as { id?: string }).id ?? "";
-			const version = (el as { version?: number }).version ?? 0;
-			key += `${id}:${version};`;
+			hash = (hash * 33 + ((el as { versionNonce?: number }).versionNonce ?? 0)) | 0;
 		}
-		return key;
+		return `${elements.length}:${hash >>> 0}`;
 	}, [formData.scene]);
 
 	// The element digest above ignores appState, so an appState-only edit

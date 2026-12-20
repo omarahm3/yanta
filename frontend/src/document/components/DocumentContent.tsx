@@ -19,6 +19,8 @@ export interface DocumentContentProps {
 	currentProject: Project | undefined;
 	/** Path of the current document — used for pinning and breadcrumbs */
 	documentPath?: string;
+	/** Project the document belongs to; asset uploads go here, not to the current project. */
+	documentProjectAlias?: string;
 	/** Title of the current document — used for breadcrumbs and pin label */
 	documentTitle?: string;
 	formData: {
@@ -28,8 +30,8 @@ export interface DocumentContentProps {
 		scene?: ExcalidrawScene;
 		assets?: Record<string, string>;
 	};
-	/** Bumped on reload-from-disk to force a CanvasEditor remount. */
-	reloadNonce?: number;
+	/** Bumped by every form (re)initialization; remounts the editors with the loaded content. */
+	formGeneration: number;
 	isEditMode: boolean;
 	isLoading: boolean;
 	isArchived?: boolean;
@@ -103,9 +105,10 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 		sidebarSections,
 		currentProject,
 		documentPath,
+		documentProjectAlias,
 		documentTitle,
 		formData,
-		reloadNonce,
+		formGeneration,
 		isEditMode,
 		isLoading,
 		isArchived = false,
@@ -233,8 +236,8 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 							tags={formData.tags}
 							kind={formData.kind}
 							scene={formData.scene}
-							reloadNonce={reloadNonce}
-							projectAlias={currentProject?.alias || ""}
+							formGeneration={formGeneration}
+							projectAlias={documentProjectAlias ?? ""}
 							isEditMode={isEditMode}
 							isLoading={isLoading}
 							isReadOnly={isArchived}

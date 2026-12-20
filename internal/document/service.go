@@ -168,6 +168,9 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 			logger.WithError(err).WithField("path", docPath).Error("failed to read existing document")
 			return "", fmt.Errorf("reading existing document: %w", err)
 		}
+		if existing.Meta.Project != req.ProjectAlias {
+			return "", fmt.Errorf("project_alias %q does not match document project %q", req.ProjectAlias, existing.Meta.Project)
+		}
 		docFile.Meta.Created = existing.Meta.Created
 		// Preserve aliases across saves: SaveRequest carries none, and the file
 		// constructors reset them to an empty slice, so without this every save

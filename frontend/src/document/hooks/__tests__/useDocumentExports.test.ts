@@ -1,5 +1,38 @@
-import { describe, expect, it } from "vitest";
-import { exportBaseName } from "../useDocumentExports";
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { exportBaseName, useDocumentExports } from "../useDocumentExports";
+
+const { saveFileMock, exportDocumentMock, exportToPDFMock, notifyErrorMock, notifySuccessMock } =
+	vi.hoisted(() => ({
+		saveFileMock: vi.fn(async () => "/tmp/x.md"),
+		exportDocumentMock: vi.fn(async () => {}),
+		exportToPDFMock: vi.fn(async () => {}),
+		notifyErrorMock: vi.fn(),
+		notifySuccessMock: vi.fn(),
+	}));
+
+vi.mock("@wailsio/runtime", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@wailsio/runtime")>()),
+	Dialogs: { SaveFile: saveFileMock },
+}));
+
+vi.mock("../../../../bindings/yanta/internal/document/service", () => ({
+	ExportDocument: exportDocumentMock,
+}));
+
+vi.mock("../../../../bindings/yanta/internal/export/service", () => ({
+	ExportToPDF: exportToPDFMock,
+	ExportCanvasImage: vi.fn(),
+}));
+
+vi.mock("../../../shared/hooks", () => ({
+	useNotification: () => ({
+		success: notifySuccessMock,
+		error: notifyErrorMock,
+		info: vi.fn(),
+		warning: vi.fn(),
+	}),
+}));
 
 describe("exportBaseName", () => {
 	it("keeps a normal title sanitized and lowercased", () => {
@@ -18,5 +51,58 @@ describe("exportBaseName", () => {
 	it("falls back to a default for all-non-ASCII titles (no all-underscore name)", () => {
 		expect(exportBaseName("日本語")).toBe("untitled");
 		expect(exportBaseName("😀🎨")).toBe("untitled");
+	});
+});
+
+describe("useDocumentExports flush", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	const render = (flushUnsaved: () => Promise<unknown>) =>
+		renderHook(() =>
+			useDocumentExports({ documentPath: "projects/@w/doc.json", documentTitle: "Doc", flushUnsaved }),
+		).result;
+
+	it("flushes unsaved edits before exporting markdown", async () => {
+		const flushUnsaved = vi.fn(async () => {});
+		const result = render(flushUnsaved);
+
+		await act(async () => {
+			await result.current.handleExportToMarkdown();
+		});
+
+		expect(exportDocumentMock).toHaveBeenCalledTimes(1);
+		expect(flushUnsaved.mock.invocationCallOrder[0]).toBeLessThan(
+			exportDocumentMock.mock.invocationCallOrder[0],
+		);
+		expect(notifySuccessMock).toHaveBeenCalledWith("Exported to /tmp/x.md");
+	});
+
+	it("flushes unsaved edits before exporting pdf", async () => {
+		const flushUnsaved = vi.fn(async () => {});
+		const result = render(flushUnsaved);
+
+		await act(async () => {
+			await result.current.handleExportToPDF();
+		});
+
+		expect(flushUnsaved.mock.invocationCallOrder[0]).toBeLessThan(
+			exportToPDFMock.mock.invocationCallOrder[0],
+		);
+	});
+
+	it("aborts the export when the flush fails", async () => {
+		const result = render(async () => {
+			throw new Error("Save failed");
+		});
+
+		await act(async () => {
+			await result.current.handleExportToMarkdown();
+		});
+
+		expect(exportDocumentMock).not.toHaveBeenCalled();
+		expect(notifyErrorMock).toHaveBeenCalledWith("Save failed");
+		expect(notifySuccessMock).not.toHaveBeenCalled();
 	});
 });

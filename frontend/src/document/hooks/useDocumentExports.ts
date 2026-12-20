@@ -16,6 +16,8 @@ export interface UseDocumentExportsOptions {
 	documentTitle: string;
 	/** Live canvas handle, present only while a canvas is the active pane. */
 	canvasHandleRef?: React.RefObject<CanvasHandle | null>;
+	/** Persists pending edits; the exporters read the document from disk. */
+	flushUnsaved: () => Promise<unknown>;
 }
 
 // Derive a safe export filename base from a document title. Sanitizing to
@@ -46,8 +48,9 @@ export function useDocumentExports({
 	documentPath,
 	documentTitle,
 	canvasHandleRef,
+	flushUnsaved,
 }: UseDocumentExportsOptions) {
-	const { error } = useNotification();
+	const { error, success } = useNotification();
 
 	const handleExportToMarkdown = useCallback(async () => {
 		if (!documentPath) {
@@ -71,16 +74,18 @@ export function useDocumentExports({
 				return;
 			}
 
+			await flushUnsaved();
 			await ExportDocument(
 				new ExportDocumentRequest({
 					DocumentPath: documentPath,
 					OutputPath: outputPath,
 				}),
 			);
+			success(`Exported to ${outputPath}`);
 		} catch (err) {
 			error(err instanceof Error ? err.message : "Failed to export Markdown");
 		}
-	}, [documentPath, error, documentTitle]);
+	}, [documentPath, error, success, documentTitle, flushUnsaved]);
 
 	const handleExportToPDF = useCallback(async () => {
 		if (!documentPath) {
@@ -104,16 +109,18 @@ export function useDocumentExports({
 				return;
 			}
 
+			await flushUnsaved();
 			await ExportToPDF(
 				new ExportRequest({
 					DocumentPath: documentPath,
 					OutputPath: outputPath,
 				}),
 			);
+			success(`Exported to ${outputPath}`);
 		} catch (err) {
 			error(err instanceof Error ? err.message : "Failed to export PDF");
 		}
-	}, [documentPath, error, documentTitle]);
+	}, [documentPath, error, success, documentTitle, flushUnsaved]);
 
 	const handleExportCanvasImage = useCallback(
 		async (format: CanvasExportFormat, theme?: CanvasExportTheme) => {

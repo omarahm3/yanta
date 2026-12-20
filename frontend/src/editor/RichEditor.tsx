@@ -20,14 +20,15 @@ import { type EditorHandle, toEditorHandle } from "./types";
 import { needsLeadingH1 } from "./utils/blockNormalize";
 
 export interface RichEditorProps {
-	initialContent?: string;
+	projectAlias: string;
+	initialBlocks: BlockNoteBlock[];
 	onChange?: (blocks: BlockNoteBlock[]) => void;
 	onTitleChange?: (title: string) => void;
 	onReady?: (editor: EditorHandle) => void;
 	className?: string;
 	editable?: boolean;
 	isLoading?: boolean;
-	docKey?: string;
+	docKey: string;
 	autoFocus?: boolean;
 	disablePluginContributions?: boolean;
 	find?: DocumentFindControls;
@@ -47,6 +48,7 @@ const createDefaultInitialBlock = (): PartialBlock => ({
 });
 
 type EditorInnerProps = {
+	projectAlias: string;
 	blocks: PartialBlock[];
 	onChange?: (blocks: BlockNoteBlock[]) => void;
 	onTitleChange?: (title: string) => void;
@@ -98,6 +100,7 @@ const PluginSlashMenu: React.FC<PluginSlashMenuProps> = ({ editor, editable, ite
 const EditorInner = React.forwardRef<HTMLDivElement, EditorInnerProps>(
 	(
 		{
+			projectAlias,
 			blocks,
 			onChange,
 			onTitleChange,
@@ -114,6 +117,7 @@ const EditorInner = React.forwardRef<HTMLDivElement, EditorInnerProps>(
 		const resolvedTheme = useResolvedTheme();
 		const { editor, isReady, scale, focusMode, containerRefCallback, pluginSlashMenuItems } =
 			useRichEditorInner({
+				projectAlias,
 				blocks,
 				onChange,
 				onTitleChange,
@@ -181,7 +185,8 @@ EditorInner.displayName = "EditorInner";
 export const RichEditor = React.forwardRef<HTMLDivElement, RichEditorProps>(
 	(
 		{
-			initialContent,
+			projectAlias,
+			initialBlocks,
 			onChange,
 			onTitleChange,
 			onReady,
@@ -198,24 +203,18 @@ export const RichEditor = React.forwardRef<HTMLDivElement, RichEditorProps>(
 	) => {
 		const parsed = React.useMemo(() => {
 			if (isLoading) return { ready: false as const, blocks: [] as PartialBlock[] };
-			if (!initialContent || initialContent.trim() === "") {
+			if (initialBlocks.length === 0) {
 				return { ready: true as const, blocks: [createDefaultInitialBlock()] };
 			}
-			try {
-				const parsed = JSON.parse(initialContent);
-				const blocks: PartialBlock[] = Array.isArray(parsed) ? (parsed as PartialBlock[]) : [];
-				if (needsLeadingH1(blocks)) {
-					return {
-						ready: true as const,
-						blocks: [createDefaultInitialBlock(), ...blocks],
-					};
-				}
-				return { ready: true as const, blocks };
-			} catch (e) {
-				console.error("Failed to parse initial content:", e);
-				return { ready: true as const, blocks: [createDefaultInitialBlock()] };
+			const blocks = initialBlocks as PartialBlock[];
+			if (needsLeadingH1(blocks)) {
+				return {
+					ready: true as const,
+					blocks: [createDefaultInitialBlock(), ...blocks],
+				};
 			}
-		}, [initialContent, isLoading]);
+			return { ready: true as const, blocks };
+		}, [initialBlocks, isLoading]);
 
 		if (!parsed.ready) {
 			return (
@@ -225,13 +224,11 @@ export const RichEditor = React.forwardRef<HTMLDivElement, RichEditorProps>(
 			);
 		}
 
-		const contentKey =
-			docKey ?? (initialContent && initialContent.trim() !== "" ? "__content__" : "__empty__");
-
 		return (
 			<EditorInner
 				ref={ref}
-				key={contentKey}
+				key={docKey}
+				projectAlias={projectAlias}
 				blocks={parsed.blocks}
 				onChange={onChange}
 				onTitleChange={onTitleChange}
