@@ -332,6 +332,7 @@ func TestBackupRestoration(t *testing.T) {
 	// Step 5: Restore from backup
 	err = backupService.RestoreBackup(dataDir, backupPath)
 	require.NoError(t, err)
+	require.NoError(t, backup.ApplyPendingRestore())
 
 	// Step 6: Reopen database after restore
 	database, err = db.OpenDB(dbPath)
@@ -643,8 +644,9 @@ func TestBackupPerformance(t *testing.T) {
 
 	restoreStartTime := time.Now()
 	err = backupService.RestoreBackup(dataDir, backupPath)
-	restoreDuration := time.Since(restoreStartTime)
 	require.NoError(t, err)
+	require.NoError(t, backup.ApplyPendingRestore())
+	restoreDuration := time.Since(restoreStartTime)
 
 	t.Logf("Backup restore time: %.3f seconds", restoreDuration.Seconds())
 	require.Less(t, restoreDuration.Seconds(), backupTimeBudgetSeconds(), "Backup restore exceeded the time budget")
