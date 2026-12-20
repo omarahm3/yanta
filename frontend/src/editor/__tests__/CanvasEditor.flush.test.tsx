@@ -64,6 +64,11 @@ vi.mock("../../../bindings/yanta/internal/system/service", () => ({
 	ReadClipboardImage: vi.fn(),
 }));
 
+vi.mock("../../shared/hooks/useNotification", () => {
+	const notification = { error: vi.fn() };
+	return { useNotification: () => notification };
+});
+
 vi.mock("@wailsio/runtime", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@wailsio/runtime")>()),
 	System: { Environment: () => Promise.resolve({ OS: "test" }) },

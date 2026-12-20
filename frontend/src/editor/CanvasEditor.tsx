@@ -27,8 +27,10 @@ import { Events, System } from "@wailsio/runtime";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ResolveDataURL, StoreDataURL } from "../../bindings/yanta/internal/asset/service";
 import { ReadClipboardImage } from "../../bindings/yanta/internal/system/service";
+import { useNotification } from "../shared/hooks";
 import { useDocumentCommandStore } from "../shared/stores/documentCommand.store";
 import { useResolvedTheme } from "../shared/stores/theme.store";
+import { FILES_DROPPED_EVENT, nativeFileDropFromEvent } from "../shared/types/Asset";
 import type { ExcalidrawScene } from "../shared/types/Document";
 import { BackendLogger } from "../shared/utils/backendLogger";
 import { cn } from "../shared/utils/cn";
@@ -105,6 +107,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 		const excalidrawAPI = useRef<ExcalidrawImperativeAPI | null>(null);
 		const containerRef = useRef<HTMLDivElement>(null);
 		const resolvedTheme = useResolvedTheme();
+		const { error: notifyError } = useNotification();
 		const [isReady, setIsReady] = useState(false);
 		// `programmaticRepaintRef` marks the font-repaint updateScene we trigger
 		// ourselves (see the effect near the bottom) so its onChange isn't persisted
@@ -679,6 +682,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 						if (dataURL) await insertImage(dataURL);
 					} catch (err) {
 						BackendLogger.error(`[canvas] clipboard image paste (${source}) failed:`, err);
+						notifyError(`Couldn't paste image: ${err instanceof Error ? err.message : String(err)}`);
 					}
 				})();
 			};
@@ -734,6 +738,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 				handlePasteIntent("ctrl-v-keydown");
 			};
 
+			// macOS/Linux OS file drops arrive from Go (Windows drops reach
+			// Excalidraw's own DOM handler); only the canvas under the cursor takes them.
+			const offFilesDropped = Events.On(FILES_DROPPED_EVENT, (event) => {
+				const drop = nativeFileDropFromEvent(event.data);
+				if (!container.contains(document.elementFromPoint(drop.x, drop.y))) return;
+				lastPointerRef.current = { x: drop.x, y: drop.y };
+				for (const file of drop.files) {
+					void insertImage(file.dataURL);
+				}
+			});
+
 			void System.Environment()
 				.then((env) => {
 					if (disposed || env.OS !== "linux") return;
@@ -761,9 +776,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 				});
 			return () => {
 				disposed = true;
+				offFilesDropped();
 				detach?.();
 			};
-		}, [isReady, _editable]);
+		}, [isReady, _editable, notifyError]);
 
 		// Publish an imperative handle to the parent once mounted. Everything pulls
 		// from the live Excalidraw API — not the persisted scene — because getFiles()
@@ -826,7 +842,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 		}
 
 		return (
-			<div ref={containerRef} className={cn("h-full w-full", className)}>
+			<div ref={containerRef} className={cn("h-full w-full", className)} data-file-drop-target="true">
 				<Excalidraw
 					initialData={hydratedInitialData}
 					onChange={handleChange}
