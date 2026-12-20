@@ -320,3 +320,23 @@ func TestStore_JournalEntry_TransactionRollback(t *testing.T) {
 		t.Errorf("Expected 0 results after rollback, got %d", len(results))
 	}
 }
+
+func TestStore_SearchJournalEntries_TrailingPunctuation(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	if err := store.InsertJournalEntry(ctx, "@personal", "2026-01-30", "e1", "buy milk.", nil); err != nil {
+		t.Fatalf("InsertJournalEntry() failed: %v", err)
+	}
+
+	results, err := store.SearchJournalEntries(ctx, "milk")
+	if err != nil {
+		t.Fatalf("SearchJournalEntries() failed: %v", err)
+	}
+	if len(results) != 1 {
+		t.Errorf("Expected 1 result, got %d", len(results))
+	}
+}
