@@ -179,7 +179,7 @@ const ConflictRecovery: React.FC<{ files: string[]; dataDir: string }> = ({ file
 	// leaves markers on disk.
 	const hasMarkers = files.length > 0;
 	const commands = hasMarkers
-		? `cd "${dataDir}"\ngit status                 # list the conflicts\n# remove the <<<<<<< markers in the files above, then:\ngit add -A && git commit`
+		? `cd "${dataDir}"\ngit status                 # list the conflicts\n# remove the <<<<<<< markers in the files above, then:\ngit add -u && git commit`
 		: `cd "${dataDir}"\ngit pull --rebase          # reconcile with the remote\n# fix any conflicts it reports, then:\ngit rebase --continue`;
 
 	return (
@@ -235,7 +235,7 @@ const ConflictRecovery: React.FC<{ files: string[]; dataDir: string }> = ({ file
 // error while the panel sat on "Checking status…" forever.
 const RepoSetup: React.FC<{ dataDir: string }> = ({ dataDir }) => {
 	const [copied, setCopied] = React.useState(false);
-	const commands = `cd "${dataDir}"\ngit init\ngit add -A && git commit -m "Initial commit"\n# optional — back up off-device:\ngit remote add origin <your-repo-url>`;
+	const commands = `cd "${dataDir}"\ngit init\ngit add -- vault && git commit -m "Initial commit"\n# optional — back up off-device:\ngit remote add origin <your-repo-url>`;
 	const copy = async () => {
 		try {
 			await navigator.clipboard.writeText(commands);
