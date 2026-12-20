@@ -1,16 +1,16 @@
 /**
  * Hotkey combo parsing and matching.
- * Used by HotkeyContext for capture-phase and special-key handling.
+ * Used by HotkeyContext for capture- and bubble-phase dispatch.
  */
 
-export const SPECIAL_KEY_SET = new Set(["?", ":", "shift+;", "shift+/"]);
+const SHIFTED_KEY: Record<string, string> = { "\\": "|", "/": "?", ";": ":" };
 
 const NON_TEXT_INPUT_TYPES = new Set(["checkbox", "radio", "button", "submit", "image", "reset"]);
 
 export interface TargetClassification {
 	/** Editable target: text <input>, <textarea>, or contenteditable. */
 	inInputField: boolean;
-	/** Non-editable interactive target: button/link, non-text input, role=button/link/checkbox/radio. */
+	/** Non-editable interactive target: button/link/summary/select, non-text input, role=button/link/checkbox/radio. */
 	isInteractiveElement: boolean;
 }
 
@@ -44,6 +44,8 @@ export function classifyEventTarget(target: EventTarget | null): TargetClassific
 	const isInteractiveElement =
 		tag === "BUTTON" ||
 		tag === "A" ||
+		tag === "SUMMARY" ||
+		tag === "SELECT" ||
 		isNonTextInput ||
 		role === "button" ||
 		role === "link" ||
@@ -89,6 +91,12 @@ export function isHotkeyEligibleForTarget(
 	}
 
 	return true;
+}
+
+function physicalKey(code: string): string | null {
+	if (code.startsWith("Key")) return code.slice(3).toLowerCase();
+	if (code.startsWith("Digit")) return code.slice(5);
+	return code === "Backslash" ? "\\" : null;
 }
 
 export const isMacPlatform = (): boolean =>
@@ -145,11 +153,15 @@ export function createHotkeyMatcher(combo: string): (event: KeyboardEvent) => bo
 	if (requireKey === "space") requireKey = " ";
 
 	return (event: KeyboardEvent) => {
-		const key = event.key.length === 1 ? event.key.toLowerCase() : event.key.toLowerCase();
+		const key = event.key.toLowerCase();
 
 		if (requireKey) {
-			// shift+backslash: only match when key is "|" (shifted), not literal "\\"
-			const keyMatches = requireKey === "\\" && requireShift ? key === "|" : key === requireKey;
+			const shifted = requireShift ? SHIFTED_KEY[requireKey] : undefined;
+			// ponytail: only Option/dead-key composition falls back to event.code; AltGr layouts (ctrl+alt) still need a Settings remap, full code-based keymap if that matters
+			const composed = key === "dead" || (key.length === 1 && key.charCodeAt(0) > 0x7e);
+			const keyMatches =
+				(shifted ? key === shifted : key === requireKey) ||
+				(composed && physicalKey(event.code) === requireKey);
 			if (!keyMatches) {
 				return false;
 			}

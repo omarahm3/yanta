@@ -39,6 +39,9 @@ describe("classifyEventTarget", () => {
 		expect(classifyEventTarget(el("div", { role: "button" })).isInteractiveElement).toBe(true);
 		expect(classifyEventTarget(el("div", { role: "checkbox" })).isInteractiveElement).toBe(true);
 		expect(classifyEventTarget(el("div", { role: "radio" })).isInteractiveElement).toBe(true);
+		expect(classifyEventTarget(el("summary")).isInteractiveElement).toBe(true);
+		expect(classifyEventTarget(el("select")).isInteractiveElement).toBe(true);
+		expect(isHotkeyEligibleForTarget(keydown({ key: " " }), el("summary"), false)).toBe(false);
 		expect(classifyEventTarget(el("div")).isInteractiveElement).toBe(false);
 	});
 

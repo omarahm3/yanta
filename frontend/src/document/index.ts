@@ -6,8 +6,6 @@ export {
 	useDocumentContext,
 	useDocumentCount,
 } from "./context";
-export type { DocumentProps } from "./DocumentPage";
-export { Document } from "./DocumentPage";
 export type {
 	DocumentControllerOptions,
 	DocumentControllerResult,

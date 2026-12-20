@@ -332,6 +332,8 @@ export function useDocumentController({
 		editorRef,
 		onNavigateBack: handleCancel,
 		isActivePane,
+		isFindOpen,
+		onCloseFind: closeFind,
 	});
 
 	const isCanvas = formData.kind === "canvas";

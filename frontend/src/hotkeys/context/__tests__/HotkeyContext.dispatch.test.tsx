@@ -113,3 +113,36 @@ describe("hotkey dispatcher — target eligibility & preventDefault ordering", (
 		expect(handler).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("hotkey dispatcher — global Space suppressor", () => {
+	it("keeps the native Space toggle on a focused summary", () => {
+		renderWith([]);
+		const details = document.createElement("details");
+		const summary = document.createElement("summary");
+		details.appendChild(summary);
+		document.body.appendChild(details);
+		summary.focus();
+
+		const notPrevented = fireEvent.keyDown(summary, { key: " " });
+
+		expect(notPrevented).toBe(true);
+		details.remove();
+	});
+});
+
+describe("hotkey dispatcher — keys already consumed by a widget", () => {
+	it("skips a bubble hotkey when the target already prevented default", () => {
+		const handler = vi.fn();
+		const { getByTestId } = renderWith([{ key: "mod+shift+S", handler, allowInInput: true }]);
+		const plain = getByTestId("plain");
+		const consume = (e: Event) => e.preventDefault();
+		plain.addEventListener("keydown", consume);
+
+		fireEvent.keyDown(plain, { key: "S", ctrlKey: true, shiftKey: true });
+		expect(handler).not.toHaveBeenCalled();
+
+		plain.removeEventListener("keydown", consume);
+		fireEvent.keyDown(plain, { key: "S", ctrlKey: true, shiftKey: true });
+		expect(handler).toHaveBeenCalledTimes(1);
+	});
+});

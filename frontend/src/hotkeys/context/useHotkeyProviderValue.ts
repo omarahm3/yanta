@@ -6,9 +6,9 @@ import type {
 	RegisteredHotkey,
 } from "../../shared/types/hotkeys";
 import {
+	classifyEventTarget,
 	createHotkeyMatcher,
 	isHotkeyEligibleForTarget,
-	SPECIAL_KEY_SET,
 } from "../utils/hotkeyMatcher";
 
 const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
@@ -26,6 +26,10 @@ const getIsDialogOpen = () => useDialogStore.getState().openCount > 0;
 export function useHotkeyProviderValue(): HotkeyContextValue {
 	const isDialogOpenRef = useRef(getIsDialogOpen());
 	const [hotkeys, setHotkeys] = useState<Map<string, RegisteredHotkey>>(new Map());
+	const hotkeysRef = useRef(hotkeys);
+	useEffect(() => {
+		hotkeysRef.current = hotkeys;
+	}, [hotkeys]);
 	const nextIdRef = useRef(0);
 
 	// Sync ref via store subscription — avoids re-renders when dialog opens/closes
@@ -63,84 +67,77 @@ export function useHotkeyProviderValue(): HotkeyContextValue {
 		});
 	}, []);
 
-	const getRegisteredHotkeys = useCallback((): RegisteredHotkey[] => {
-		return Array.from(hotkeys.values());
-	}, [hotkeys]);
+	const getRegisteredHotkeys = useCallback(
+		(): RegisteredHotkey[] => Array.from(hotkeysRef.current.values()),
+		[],
+	);
 
-	const { bubbleMatchersAndHandlers, captureHotkeysWithMatchers, specialCharHotkeys } =
-		useMemo(() => {
-			const captureMap = new Map<string, RegisteredHotkey[]>();
-			const bubbleMap = new Map<string, RegisteredHotkey[]>();
-			const special: RegisteredHotkey[] = [];
+	const { bubbleMatchersAndHandlers, captureHotkeysWithMatchers } = useMemo(() => {
+		const captureMap = new Map<string, RegisteredHotkey[]>();
+		const bubbleMap = new Map<string, RegisteredHotkey[]>();
 
-			hotkeys.forEach((hotkey) => {
-				if (SPECIAL_KEY_SET.has(hotkey.key)) {
-					special.push(hotkey);
-					return;
-				}
+		hotkeys.forEach((hotkey) => {
+			const targetMap = hotkey.capture ? captureMap : bubbleMap;
+			const list = targetMap.get(hotkey.key) ?? [];
+			list.push(hotkey);
+			targetMap.set(hotkey.key, list);
+		});
 
-				const targetMap = hotkey.capture ? captureMap : bubbleMap;
-				const list = targetMap.get(hotkey.key) ?? [];
-				list.push(hotkey);
-				targetMap.set(hotkey.key, list);
+		const mapToEntries = (
+			map: Map<string, RegisteredHotkey[]>,
+		): Array<[string, (event: KeyboardEvent) => void]> =>
+			Array.from(map.entries()).map(([key, handlers]) => {
+				// Sort once at build time — handlers are stable for this closure's
+				// lifetime (rebuilt only when `hotkeys` changes), so re-sorting on
+				// every keydown would allocate needlessly on a hot path.
+				const sortedHandlers = [...handlers].sort((a, b) => (b.priority || 0) - (a.priority || 0));
+
+				const wrappedHandler = (event: KeyboardEvent) => {
+					if (isDialogOpenRef.current || event.defaultPrevented) {
+						return;
+					}
+
+					// Resolve the eligible handler first and only preventDefault once a
+					// handler actually consumes the key. Calling preventDefault up front
+					// eats characters in inputs and hijacks Enter/Space/j/k from focused
+					// buttons even when no handler ends up running.
+					for (const handler of sortedHandlers) {
+						if (!isHotkeyEligibleForTarget(event, event.target, handler.allowInInput)) {
+							continue;
+						}
+
+						const result = handler.handler(event);
+						if (result === false) {
+							continue;
+						}
+						event.preventDefault();
+						break;
+					}
+				};
+
+				return [key, wrappedHandler];
 			});
 
-			const mapToEntries = (
-				map: Map<string, RegisteredHotkey[]>,
-			): Array<[string, (event: KeyboardEvent) => void]> =>
-				Array.from(map.entries()).map(([key, handlers]) => {
-					// Sort once at build time — handlers are stable for this closure's
-					// lifetime (rebuilt only when `hotkeys` changes), so re-sorting on
-					// every keydown would allocate needlessly on a hot path.
-					const sortedHandlers = [...handlers].sort((a, b) => (b.priority || 0) - (a.priority || 0));
+		const bubbleEntries = mapToEntries(bubbleMap);
+		const bubbleMatchersAndHandlers = bubbleEntries.map(([key, wrappedHandler]) => ({
+			matcher: createHotkeyMatcher(key),
+			handler: wrappedHandler,
+		}));
 
-					const wrappedHandler = (event: KeyboardEvent) => {
-						if (isDialogOpenRef.current) {
-							return;
-						}
+		const captureHotkeysWithMatchers = Array.from(captureMap.entries())
+			.flatMap(([key, handlers]) =>
+				handlers.map((hotkey) => ({
+					hotkey,
+					matcher: createHotkeyMatcher(key),
+				})),
+			)
+			.sort((a, b) => (b.hotkey.priority || 0) - (a.hotkey.priority || 0));
 
-						// Resolve the eligible handler first and only preventDefault once a
-						// handler actually consumes the key. Calling preventDefault up front
-						// eats characters in inputs and hijacks Enter/Space/j/k from focused
-						// buttons even when no handler ends up running.
-						for (const handler of sortedHandlers) {
-							if (!isHotkeyEligibleForTarget(event, event.target, handler.allowInInput)) {
-								continue;
-							}
-
-							const result = handler.handler(event);
-							if (result === false) {
-								continue;
-							}
-							event.preventDefault();
-							break;
-						}
-					};
-
-					return [key, wrappedHandler];
-				});
-
-			const bubbleEntries = mapToEntries(bubbleMap);
-			const bubbleMatchersAndHandlers = bubbleEntries.map(([key, wrappedHandler]) => ({
-				matcher: createHotkeyMatcher(key),
-				handler: wrappedHandler,
-			}));
-
-			const captureHotkeysWithMatchers = Array.from(captureMap.entries())
-				.flatMap(([key, handlers]) =>
-					handlers.map((hotkey) => ({
-						hotkey,
-						matcher: createHotkeyMatcher(key),
-					})),
-				)
-				.sort((a, b) => (b.hotkey.priority || 0) - (a.hotkey.priority || 0));
-
-			return {
-				bubbleMatchersAndHandlers,
-				captureHotkeysWithMatchers,
-				specialCharHotkeys: special,
-			};
-		}, [hotkeys]);
+		return {
+			bubbleMatchersAndHandlers,
+			captureHotkeysWithMatchers,
+		};
+	}, [hotkeys]);
 
 	// Bubble listener: add/remove via store subscription to avoid re-renders when dialog opens/closes
 	useEffect(() => {
@@ -211,45 +208,6 @@ export function useHotkeyProviderValue(): HotkeyContextValue {
 	}, [captureHotkeysWithMatchers]);
 
 	useEffect(() => {
-		const handleSpecialChars = (event: KeyboardEvent) => {
-			const target = event.target as HTMLElement | null;
-			const inInputField =
-				target?.tagName === "INPUT" ||
-				target?.tagName === "TEXTAREA" ||
-				(target?.getAttribute && target.getAttribute("contenteditable") === "true");
-
-			if (isDialogOpenRef.current) {
-				return;
-			}
-
-			for (const hotkey of specialCharHotkeys) {
-				if (hotkey.capture) {
-					continue;
-				}
-
-				const matches =
-					(hotkey.key === "?" && event.key === "?") ||
-					(hotkey.key === ":" && event.key === ":") ||
-					(hotkey.key === "shift+;" && event.key === ":" && event.shiftKey) ||
-					(hotkey.key === "shift+/" && event.key === "?" && event.shiftKey);
-
-				if (matches) {
-					if (inInputField && !hotkey.allowInInput) {
-						continue;
-					}
-
-					event.preventDefault();
-					hotkey.handler(event);
-					break;
-				}
-			}
-		};
-
-		document.addEventListener("keydown", handleSpecialChars);
-		return () => document.removeEventListener("keydown", handleSpecialChars);
-	}, [specialCharHotkeys]);
-
-	useEffect(() => {
 		const handleSpaceKey = (event: KeyboardEvent) => {
 			const target = event.target as HTMLElement | null;
 
@@ -260,16 +218,7 @@ export function useHotkeyProviderValue(): HotkeyContextValue {
 				return;
 			}
 
-			const inInputField =
-				target?.tagName === "INPUT" ||
-				target?.tagName === "TEXTAREA" ||
-				(target?.getAttribute && target.getAttribute("contenteditable") === "true");
-
-			const isInteractiveElement =
-				target?.tagName === "BUTTON" ||
-				target?.tagName === "A" ||
-				target?.getAttribute?.("role") === "button" ||
-				target?.getAttribute?.("role") === "checkbox";
+			const { inInputField, isInteractiveElement } = classifyEventTarget(target);
 
 			if (isDialogOpenRef.current) {
 				return;
@@ -280,8 +229,9 @@ export function useHotkeyProviderValue(): HotkeyContextValue {
 			}
 		};
 
-		document.addEventListener("keydown", handleSpaceKey);
-		return () => document.removeEventListener("keydown", handleSpaceKey);
+		// On window, not document: it must run after the bubble dispatcher, which skips defaultPrevented keys.
+		window.addEventListener("keydown", handleSpaceKey);
+		return () => window.removeEventListener("keydown", handleSpaceKey);
 	}, []);
 
 	useEffect(() => {
