@@ -5,7 +5,7 @@
  * trigger navigation, modal visibility, or state changes.
  */
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 import type { HotkeyContextValue } from "../shared/types/hotkeys";
@@ -226,7 +226,7 @@ const triggerHotkey = async (key: string, event: Partial<KeyboardEvent> = {}): P
 		throw new Error(`Hotkey "${key}" not found in registered hotkeys`);
 	}
 	await act(async () => {
-		hotkey.handler(new KeyboardEvent("keydown", { key: key.split("+").pop() || key, ...event }));
+		fireEvent.keyDown(document, { key: key.split("+").pop() || key, ...event });
 	});
 };
 
@@ -290,7 +290,7 @@ describe("Global Navigation Shortcuts", () => {
 			expect(hotkey?.description).toBe("Toggle help");
 
 			await act(async () => {
-				hotkey?.handler(new KeyboardEvent("keydown", { key: "?", shiftKey: true }));
+				fireEvent.keyDown(document, { key: "?", shiftKey: true });
 			});
 
 			expect(mockOpenHelp).toHaveBeenCalledTimes(1);
@@ -322,11 +322,7 @@ describe("Global Navigation Shortcuts", () => {
 			expect(hotkey?.description).toBe("Jump to today's journal");
 
 			await act(async () => {
-				const event = new KeyboardEvent("keydown", { key: "t", ctrlKey: true });
-				const preventDefaultSpy = vi.spyOn(event, "preventDefault");
-				hotkey?.handler(event);
-				expect(preventDefaultSpy).toHaveBeenCalled();
-				preventDefaultSpy.mockRestore();
+				expect(fireEvent.keyDown(document, { key: "t", ctrlKey: true })).toBe(false);
 			});
 
 			await waitFor(() => {
@@ -372,11 +368,7 @@ describe("Global Navigation Shortcuts", () => {
 			expect(hotkey).toBeDefined();
 
 			await act(async () => {
-				const event = new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true });
-				const preventDefaultSpy = vi.spyOn(event, "preventDefault");
-				hotkey?.handler(event);
-				expect(preventDefaultSpy).toHaveBeenCalled();
-				preventDefaultSpy.mockRestore();
+				expect(fireEvent.keyDown(document, { key: "Tab", ctrlKey: true })).toBe(false);
 			});
 		});
 	});
@@ -488,7 +480,7 @@ describe("Global Navigation Shortcuts from Multiple Starting Pages", () => {
 		expect(hotkey).toBeDefined();
 
 		await act(async () => {
-			hotkey?.handler(new KeyboardEvent("keydown", { key: "?", shiftKey: true }));
+			fireEvent.keyDown(document, { key: "?", shiftKey: true });
 		});
 
 		expect(mockOpenHelp).toHaveBeenCalled();
