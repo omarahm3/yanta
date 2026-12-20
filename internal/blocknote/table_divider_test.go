@@ -10,7 +10,7 @@ import (
 
 func TestMarkdownToBlocks_Divider(t *testing.T) {
 	for _, mark := range []string{"---", "***", "___"} {
-		blocks := MarkdownToBlocks("above\n\n" + mark + "\n\nbelow")
+		blocks := mustBlocks(t, "above\n\n"+mark+"\n\nbelow")
 		if len(blocks) != 3 {
 			t.Fatalf("%q: got %d blocks, want 3", mark, len(blocks))
 		}
@@ -25,7 +25,7 @@ func TestMarkdownToBlocks_Divider(t *testing.T) {
 
 func TestMarkdownToBlocks_Table(t *testing.T) {
 	md := "| Col A | Col B |\n| --- | --- |\n| a1 | `b1` |\n| a2 | b2 |"
-	blocks := MarkdownToBlocks(md)
+	blocks := mustBlocks(t, md)
 	if len(blocks) != 1 {
 		t.Fatalf("got %d blocks, want 1", len(blocks))
 	}
@@ -72,7 +72,7 @@ func TestMarkdownToBlocks_Table(t *testing.T) {
 
 func TestRoundTrip_TableAndDivider(t *testing.T) {
 	md := "| H1 | H2 |\n| --- | --- |\n| x | y |\n\n---\n\nafter"
-	out := BlocksToMarkdown(MarkdownToBlocks(md))
+	out := BlocksToMarkdown(mustBlocks(t, md))
 
 	if !strings.Contains(out, "| H1 | H2 |") {
 		t.Errorf("round-trip lost table header:\n%s", out)
@@ -93,7 +93,7 @@ func TestRoundTrip_TableAndDivider(t *testing.T) {
 
 func TestMarkdownToBlocks_PipeParagraphNotTable(t *testing.T) {
 	// A pipe-containing line NOT followed by a delimiter row stays a paragraph.
-	blocks := MarkdownToBlocks("a | b | c")
+	blocks := mustBlocks(t, "a | b | c")
 	if len(blocks) != 1 || blocks[0].Type != blocktype.Paragraph {
 		t.Fatalf("got %d blocks (type %q), want 1 paragraph", len(blocks), blocks[0].Type)
 	}
