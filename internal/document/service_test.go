@@ -177,6 +177,37 @@ func TestService_Save_Create(t *testing.T) {
 	assert.Len(t, doc.Tags, 2)
 }
 
+func TestService_Save_RecreateDeletedDocument(t *testing.T) {
+	service, v, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	docPath, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "Original"})
+	require.NoError(t, err)
+
+	_, err = service.Save(ctx, SaveRequest{Path: docPath, ProjectAlias: "@test", Title: "Recreated", Recreate: true})
+	require.Error(t, err, "recreate must refuse to overwrite an existing file")
+
+	absPath, err := v.DocumentPath(docPath)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(absPath))
+
+	_, err = service.Save(ctx, SaveRequest{Path: "projects/@other/doc-other-abc.json", ProjectAlias: "@test", Title: "Elsewhere", Recreate: true})
+	require.Error(t, err, "recreate must stay inside the request's project")
+
+	gotPath, err := service.Save(ctx, SaveRequest{Path: docPath, ProjectAlias: "@test", Title: "Recreated", Recreate: true})
+	require.NoError(t, err)
+	assert.Equal(t, docPath, gotPath)
+
+	file, err := NewFileReader(v).ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Equal(t, "Recreated", file.Meta.Title)
+
+	doc, err := service.Get(ctx, docPath)
+	require.NoError(t, err)
+	assert.Equal(t, "Recreated", doc.Title)
+}
+
 func TestService_Save_NilBlocks(t *testing.T) {
 	service, _, cleanup := setupServiceTest(t)
 	defer cleanup()
