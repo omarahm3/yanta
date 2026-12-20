@@ -125,6 +125,32 @@ describe("paneLayoutUtils", () => {
 			expect(getPaneInDirection(vTree, "top", "down")).toBe("bottom");
 			expect(getPaneInDirection(vTree, "bottom", "up")).toBe("top");
 		});
+
+		it("picks the nearest horizontal neighbour in nested splits", () => {
+			const rightNested = split("s1", "horizontal", [
+				leaf("A"),
+				split("s2", "horizontal", [leaf("B"), leaf("C")]),
+			]);
+			expect(getPaneInDirection(rightNested, "C", "left")).toBe("B");
+			const leftNested = split("s1", "horizontal", [
+				split("s2", "horizontal", [leaf("A"), leaf("B")]),
+				leaf("C"),
+			]);
+			expect(getPaneInDirection(leftNested, "A", "right")).toBe("B");
+		});
+
+		it("picks the nearest vertical neighbour in nested splits", () => {
+			const bottomNested = split("s1", "vertical", [
+				leaf("A"),
+				split("s2", "vertical", [leaf("B"), leaf("C")]),
+			]);
+			expect(getPaneInDirection(bottomNested, "C", "up")).toBe("B");
+			const topNested = split("s1", "vertical", [
+				split("s2", "vertical", [leaf("A"), leaf("B")]),
+				leaf("C"),
+			]);
+			expect(getPaneInDirection(topNested, "A", "down")).toBe("B");
+		});
 	});
 
 	describe("validateLayout", () => {
