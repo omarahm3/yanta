@@ -2,11 +2,15 @@ package migration
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"yanta/internal/config"
 	"yanta/internal/db"
+	"yanta/internal/journal"
 	"yanta/internal/testenv"
 
 	"github.com/stretchr/testify/assert"
@@ -83,6 +87,24 @@ func TestValidateTargetDirectory(t *testing.T) {
 		currentDataDir := config.GetDataDirectory()
 		err = service.ValidateTargetDirectory(currentDataDir)
 		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "same as current")
+	})
+
+	t.Run("symlink to current directory is rejected", func(t *testing.T) {
+		tempDir := t.TempDir()
+		config.ResetForTesting()
+		testenv.SetTestHome(t, tempDir)
+		require.NoError(t, config.Init())
+
+		currentDataDir := config.GetDataDirectory()
+		require.NoError(t, os.MkdirAll(currentDataDir, 0755))
+		link := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(currentDataDir, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		err := service.ValidateTargetDirectory(link)
+		require.Error(t, err)
 		assert.Contains(t, err.Error(), "same as current")
 	})
 }
@@ -220,6 +242,7 @@ func TestMigrateData(t *testing.T) {
 		assert.True(t, gitService.initCalled)
 		assert.True(t, gitService.createGitIgnoreCalled)
 		assert.True(t, gitService.commitCalled)
+		assert.Subset(t, gitService.gitignorePatterns, []string{"/mcp-token", "/mcp.json", "/config.toml", "/logs/", "/crashes/", "/plugins/"})
 	})
 }
 
@@ -423,28 +446,84 @@ func TestMigrationStrategies(t *testing.T) {
 				projectDir := filepath.Join(localVaultDir, "projects", "@local")
 				require.NoError(t, os.MkdirAll(projectDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(projectDir, "local-doc.json"), []byte(`{"id":"local"}`), 0644))
-				// Also add a shared file
 				sharedDir := filepath.Join(localVaultDir, "projects", "@shared")
 				require.NoError(t, os.MkdirAll(sharedDir, 0755))
-				require.NoError(t, os.WriteFile(filepath.Join(sharedDir, "shared-doc.json"), []byte(`{"id":"local-version"}`), 0644))
+				require.NoError(t, os.WriteFile(filepath.Join(sharedDir, "shared-doc.json"), []byte(`{"id":"same"}`), 0644))
 			},
 			setupTarget: func(t *testing.T, targetVaultDir string) {
 				projectDir := filepath.Join(targetVaultDir, "projects", "@target")
 				require.NoError(t, os.MkdirAll(projectDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(projectDir, "target-doc.json"), []byte(`{"id":"target"}`), 0644))
-				// Also add a shared file with different content
+				sharedDir := filepath.Join(targetVaultDir, "projects", "@shared")
+				require.NoError(t, os.MkdirAll(sharedDir, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(sharedDir, "shared-doc.json"), []byte(`{"id":"same"}`), 0644))
+			},
+			verifyResult: func(t *testing.T, targetDir string) {
+				assert.FileExists(t, filepath.Join(targetDir, "vault", "projects", "@local", "local-doc.json"))
+				assert.FileExists(t, filepath.Join(targetDir, "vault", "projects", "@target", "target-doc.json"))
+				assert.FileExists(t, filepath.Join(targetDir, "vault", "projects", "@shared", "shared-doc.json"))
+			},
+		},
+		{
+			name:     "MergeBoth fails on differing same-name doc before writing anything",
+			strategy: StrategyMergeBoth,
+			setupLocal: func(t *testing.T, localVaultDir string) {
+				projectDir := filepath.Join(localVaultDir, "projects", "@local")
+				require.NoError(t, os.MkdirAll(projectDir, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(projectDir, "local-doc.json"), []byte(`{"id":"local"}`), 0644))
+				sharedDir := filepath.Join(localVaultDir, "projects", "@shared")
+				require.NoError(t, os.MkdirAll(sharedDir, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(sharedDir, "shared-doc.json"), []byte(`{"id":"local-version"}`), 0644))
+			},
+			setupTarget: func(t *testing.T, targetVaultDir string) {
 				sharedDir := filepath.Join(targetVaultDir, "projects", "@shared")
 				require.NoError(t, os.MkdirAll(sharedDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(sharedDir, "shared-doc.json"), []byte(`{"id":"target-version"}`), 0644))
 			},
 			verifyResult: func(t *testing.T, targetDir string) {
-				// Both unique files should exist
-				assert.FileExists(t, filepath.Join(targetDir, "vault", "projects", "@local", "local-doc.json"))
-				assert.FileExists(t, filepath.Join(targetDir, "vault", "projects", "@target", "target-doc.json"))
-				// Shared file should have TARGET content (target wins on conflicts)
+				assert.NoDirExists(t, filepath.Join(targetDir, "vault", "projects", "@local"))
 				content, err := os.ReadFile(filepath.Join(targetDir, "vault", "projects", "@shared", "shared-doc.json"))
 				require.NoError(t, err)
-				assert.Contains(t, string(content), "target-version")
+				assert.Equal(t, `{"id":"target-version"}`, string(content))
+			},
+			expectError:   true,
+			errorContains: filepath.Join("projects", "@shared", "shared-doc.json"),
+		},
+		{
+			name:     "MergeBoth unions same-day journal entries",
+			strategy: StrategyMergeBoth,
+			setupLocal: func(t *testing.T, localVaultDir string) {
+				writeJournal(t, localVaultDir, "@pp", "2026-12-20", "a")
+			},
+			setupTarget: func(t *testing.T, targetVaultDir string) {
+				writeJournal(t, targetVaultDir, "@pp", "2026-12-20", "b")
+			},
+			verifyResult: func(t *testing.T, targetDir string) {
+				data, err := os.ReadFile(filepath.Join(targetDir, "vault", "projects", "@pp", "journal", "2026-12-20.json"))
+				require.NoError(t, err)
+				var file journal.JournalFile
+				require.NoError(t, json.Unmarshal(data, &file))
+				assert.NotNil(t, file.GetEntry("a"))
+				assert.NotNil(t, file.GetEntry("b"))
+			},
+		},
+		{
+			name:     "MergeBoth keeps target .project.json",
+			strategy: StrategyMergeBoth,
+			setupLocal: func(t *testing.T, localVaultDir string) {
+				projectDir := filepath.Join(localVaultDir, "projects", "@pp")
+				require.NoError(t, os.MkdirAll(projectDir, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(projectDir, ".project.json"), []byte(`{"name":"local"}`), 0644))
+			},
+			setupTarget: func(t *testing.T, targetVaultDir string) {
+				projectDir := filepath.Join(targetVaultDir, "projects", "@pp")
+				require.NoError(t, os.MkdirAll(projectDir, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(projectDir, ".project.json"), []byte(`{"name":"target"}`), 0644))
+			},
+			verifyResult: func(t *testing.T, targetDir string) {
+				content, err := os.ReadFile(filepath.Join(targetDir, "vault", "projects", "@pp", ".project.json"))
+				require.NoError(t, err)
+				assert.Equal(t, `{"name":"target"}`, string(content))
 			},
 		},
 		{
@@ -487,10 +566,11 @@ func TestMigrationStrategies(t *testing.T) {
 			err = service.MigrateData(targetDir, tc.strategy)
 
 			if tc.expectError {
-				assert.Error(t, err)
+				require.Error(t, err)
 				if tc.errorContains != "" {
 					assert.Contains(t, err.Error(), tc.errorContains)
 				}
+				tc.verifyResult(t, targetDir)
 				return
 			}
 
@@ -604,7 +684,7 @@ func TestMigrateDataNoConflict(t *testing.T) {
 }
 
 func TestDefaultStrategyBehavior(t *testing.T) {
-	t.Run("empty strategy defaults to use_remote", func(t *testing.T) {
+	t.Run("empty strategy is rejected when both vaults exist", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
 		testenv.SetTestHome(t, tempHome)
@@ -612,7 +692,6 @@ func TestDefaultStrategyBehavior(t *testing.T) {
 		err := config.Init()
 		require.NoError(t, err)
 
-		// Create local vault
 		localDataDir := config.GetDataDirectory()
 		localVaultDir := filepath.Join(localDataDir, "vault", "projects", "@local")
 		err = os.MkdirAll(localVaultDir, 0755)
@@ -620,7 +699,6 @@ func TestDefaultStrategyBehavior(t *testing.T) {
 		err = os.WriteFile(filepath.Join(localVaultDir, "local.json"), []byte(`{}`), 0644)
 		require.NoError(t, err)
 
-		// Create target vault
 		targetDir := filepath.Join(tempHome, "target-repo")
 		targetVaultDir := filepath.Join(targetDir, "vault", "projects", "@target")
 		err = os.MkdirAll(targetVaultDir, 0755)
@@ -631,13 +709,12 @@ func TestDefaultStrategyBehavior(t *testing.T) {
 		gitService := &mockGitService{}
 		service := NewService(nil, gitService)
 
-		// Empty strategy should default to use_remote
 		err = service.MigrateData(targetDir, "")
-		require.NoError(t, err)
-
-		// Target files should exist, local should not
-		assert.FileExists(t, filepath.Join(targetDir, "vault", "projects", "@target", "target.json"))
-		assert.NoFileExists(t, filepath.Join(targetDir, "vault", "projects", "@local", "local.json"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "migration strategy required")
+		assert.NotErrorIs(t, err, ErrMigrationNeedsRestart)
+		assert.False(t, gitService.initCalled)
+		assert.Equal(t, localDataDir, config.GetDataDirectory())
 	})
 }
 
@@ -691,7 +768,7 @@ func TestGetVaultStatsEmpty(t *testing.T) {
 }
 
 func TestRollback(t *testing.T) {
-	t.Run("rollback cleans up partial migration", func(t *testing.T) {
+	t.Run("rollback restores config and keeps the target vault", func(t *testing.T) {
 		tempHome := t.TempDir()
 		config.ResetForTesting()
 		testenv.SetTestHome(t, tempHome)
@@ -709,21 +786,114 @@ func TestRollback(t *testing.T) {
 		err = os.WriteFile(testFile, []byte("test"), 0644)
 		require.NoError(t, err)
 
+		dbPath := filepath.Join(targetDir, "yanta.db")
+		require.NoError(t, os.WriteFile(dbPath, []byte("db"), 0644))
+
+		require.NoError(t, config.SetDataDirectory(targetDir))
+
 		service := NewService(nil, nil)
 		err = service.rollback(targetDir, oldDataDir)
 		require.NoError(t, err)
 
-		assert.NoDirExists(t, filepath.Join(targetDir, "vault"))
+		assert.DirExists(t, filepath.Join(targetDir, "vault"))
+		content, err := os.ReadFile(testFile)
+		require.NoError(t, err)
+		assert.Equal(t, "test", string(content))
+		assert.NoFileExists(t, dbPath)
 
 		cfg := config.Get()
 		assert.Equal(t, oldDataDir, cfg.DataDirectory)
 	})
 }
 
+func TestMigrateGitFailureKeepsTargetVault(t *testing.T) {
+	const targetDocContent = `{"id":"target","title":"Only on the remote"}`
+	const localDocContent = `{"id":"local"}`
+
+	failures := map[string]func() *mockGitService{
+		"add":    func() *mockGitService { return &mockGitService{addErr: errors.New("index.lock")} },
+		"commit": func() *mockGitService { return &mockGitService{commitErr: errors.New("index.lock")} },
+	}
+
+	for _, strategy := range []MigrationStrategy{StrategyUseRemote, StrategyUseLocal, StrategyMergeBoth} {
+		for step, newGit := range failures {
+			t.Run(string(strategy)+"/"+step, func(t *testing.T) {
+				tempHome := t.TempDir()
+				config.ResetForTesting()
+				testenv.SetTestHome(t, tempHome)
+				require.NoError(t, config.Init())
+
+				localDataDir := config.GetDataDirectory()
+				localProject := filepath.Join(localDataDir, "vault", "projects", "@local")
+				require.NoError(t, os.MkdirAll(localProject, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(localProject, "doc-local.json"), []byte(localDocContent), 0644))
+
+				targetDir := filepath.Join(tempHome, "target-repo")
+				targetProject := filepath.Join(targetDir, "vault", "projects", "@target")
+				require.NoError(t, os.MkdirAll(targetProject, 0755))
+				targetDoc := filepath.Join(targetProject, "doc-target.json")
+				require.NoError(t, os.WriteFile(targetDoc, []byte(targetDocContent), 0644))
+
+				service := NewService(nil, newGit())
+				err := service.MigrateData(targetDir, strategy)
+				require.Error(t, err)
+				assert.ErrorIs(t, err, ErrMigrationNeedsRestart)
+
+				content, readErr := os.ReadFile(targetDoc)
+				require.NoError(t, readErr)
+				assert.Equal(t, targetDocContent, string(content))
+				assert.FileExists(t, filepath.Join(localProject, "doc-local.json"))
+				assert.Equal(t, localDataDir, config.GetDataDirectory())
+
+				if strategy == StrategyUseLocal {
+					assert.NoDirExists(t, filepath.Join(targetDir, "vault.backup"))
+					assert.NoFileExists(t, filepath.Join(targetDir, "vault", "projects", "@local", "doc-local.json"))
+				}
+			})
+		}
+	}
+
+	t.Run("fresh target removes only its own copy", func(t *testing.T) {
+		tempHome := t.TempDir()
+		config.ResetForTesting()
+		testenv.SetTestHome(t, tempHome)
+		require.NoError(t, config.Init())
+
+		localDataDir := config.GetDataDirectory()
+		localProject := filepath.Join(localDataDir, "vault", "projects", "@local")
+		require.NoError(t, os.MkdirAll(localProject, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(localProject, "doc-local.json"), []byte(localDocContent), 0644))
+
+		targetDir := filepath.Join(tempHome, "target-repo")
+		service := NewService(nil, &mockGitService{addErr: errors.New("index.lock")})
+		err := service.MigrateData(targetDir, "")
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrMigrationNeedsRestart)
+
+		assert.NoDirExists(t, filepath.Join(targetDir, "vault"))
+		assert.FileExists(t, filepath.Join(localProject, "doc-local.json"))
+		assert.Equal(t, localDataDir, config.GetDataDirectory())
+	})
+}
+
+func writeJournal(t *testing.T, vaultDir, alias, date, entryID string) {
+	t.Helper()
+	file := journal.NewJournalFile(alias, date)
+	file.AppendEntry(&journal.JournalEntry{ID: entryID, Content: "entry " + entryID, Tags: []string{}, Created: time.Now()})
+	data, err := json.Marshal(file)
+	require.NoError(t, err)
+	dir := filepath.Join(vaultDir, "projects", alias, "journal")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, date+".json"), data, 0644))
+}
+
 type mockGitService struct {
 	initCalled            bool
 	createGitIgnoreCalled bool
 	commitCalled          bool
+	addErr                error
+	commitErr             error
+	gitignorePatterns     []string
 }
 
 func (m *mockGitService) CheckInstalled() (bool, error) {
@@ -741,14 +911,15 @@ func (m *mockGitService) Init(_ context.Context, path string) error {
 
 func (m *mockGitService) CreateGitIgnore(path string, patterns []string) error {
 	m.createGitIgnoreCalled = true
+	m.gitignorePatterns = patterns
 	return nil
 }
 
 func (m *mockGitService) Add(_ context.Context, path string, _ ...string) error {
-	return nil
+	return m.addErr
 }
 
 func (m *mockGitService) Commit(_ context.Context, path, message string) error {
 	m.commitCalled = true
-	return nil
+	return m.commitErr
 }
