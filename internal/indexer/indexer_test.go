@@ -185,7 +185,11 @@ func TestIndexer_ReindexSoftDeletedDoc(t *testing.T) {
 		t.Fatalf("initial IndexDocument failed: %v", err)
 	}
 
-	// Archive it — the row is soft-deleted but the .json stays on disk.
+	// Archive it — the file carries the flag, the row is soft-deleted, and the
+	// .json stays on disk.
+	if _, err := document.NewFileWriter(v).SetArchived(docPath, true); err != nil {
+		t.Fatalf("SetArchived failed: %v", err)
+	}
 	if err := docStore.SoftDelete(ctx, docPath); err != nil {
 		t.Fatalf("SoftDelete failed: %v", err)
 	}
@@ -521,7 +525,7 @@ func TestIndexer_ReindexAfterExternalVaultEdit(t *testing.T) {
 	if err := os.MkdirAll(projectPath, 0755); err != nil {
 		t.Fatalf("failed to ensure project directory: %v", err)
 	}
-	externalFilename := "external-pulled-note.json"
+	externalFilename := "doc-external-pulled-note.json"
 	if err := os.WriteFile(filepath.Join(projectPath, externalFilename), data, 0644); err != nil {
 		t.Fatalf("failed to write external note to disk: %v", err)
 	}
@@ -1626,6 +1630,9 @@ func TestScanAndIndexVault_ArchivedProjectDirStillOnDisk(t *testing.T) {
 	if err != nil || len(found) != 1 {
 		t.Fatalf("Get(%s) = %v, %v; want one project", archivedAlias, found, err)
 	}
+	if err := v.SetProjectArchived(archivedAlias, true); err != nil {
+		t.Fatalf("SetProjectArchived() failed: %v", err)
+	}
 	if err := projectStore.SoftDelete(ctx, found[0].ID); err != nil {
 		t.Fatalf("SoftDelete() failed: %v", err)
 	}
@@ -1852,5 +1859,376 @@ func TestIndexer_DocumentImageBlockLinksAsset(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("doc_asset rows = %d, want 1", count)
+	}
+}
+
+func newTestIndexer(db *sql.DB, v *vault.Vault) (*Indexer, *document.Store) {
+	docStore := document.NewStore(db)
+	return New(db, v, docStore, project.NewStore(db), search.NewStore(db), tag.NewStore(db),
+		link.NewStore(db), asset.NewStore(db), git.NewMockSyncManager(), events.NewEventBus()), docStore
+}
+
+func countDocs(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM doc").Scan(&n); err != nil {
+		t.Fatalf("count docs: %v", err)
+	}
+	return n
+}
+
+func TestScanAndIndexVault_SkipsTempDocFiles(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, docStore := newTestIndexer(db, v)
+	ctx := context.Background()
+
+	docPath := createTestDocument(t, v, "@test-project", "Real Note", []string{})
+	abs, err := v.DocumentPath(docPath)
+	if err != nil {
+		t.Fatalf("DocumentPath: %v", err)
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		t.Fatalf("read doc: %v", err)
+	}
+	tmpRel := "projects/@test-project/.tmp-doc-123.json"
+	if err := os.WriteFile(filepath.Join(v.ProjectPath("@test-project"), ".tmp-doc-123.json"), raw, 0o644); err != nil {
+		t.Fatalf("write tmp: %v", err)
+	}
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("ScanAndIndexVault: %v", err)
+	}
+	if n := countDocs(t, db); n != 1 {
+		t.Errorf("doc count = %d, want 1", n)
+	}
+	if _, err := docStore.GetByPathIncludingDeleted(ctx, tmpRel); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("temp file row lookup err = %v, want sql.ErrNoRows", err)
+	}
+
+	if _, err := idx.ReindexPaths(ctx, []PathChange{{Status: "A", Path: tmpRel}}); err != nil {
+		t.Fatalf("ReindexPaths: %v", err)
+	}
+	if n := countDocs(t, db); n != 1 {
+		t.Errorf("doc count after ReindexPaths = %d, want 1", n)
+	}
+}
+
+func TestScanAndIndexVault_UntrustedProjectContentSkipped(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, docStore := newTestIndexer(db, v)
+	ctx := context.Background()
+
+	validPath := createTestDocument(t, v, "@test-project", "Valid Note", []string{})
+	validAbs, err := v.DocumentPath(validPath)
+	if err != nil {
+		t.Fatalf("DocumentPath: %v", err)
+	}
+	validRaw, err := os.ReadFile(validAbs)
+	if err != nil {
+		t.Fatalf("read valid doc: %v", err)
+	}
+
+	workDir := filepath.Join(v.RootPath(), "projects", "@Work")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatalf("mkdir @Work: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "doc-work-1.json"), validRaw, 0o644); err != nil {
+		t.Fatalf("write @Work doc: %v", err)
+	}
+
+	badMetaDir := filepath.Join(v.RootPath(), "projects", "@bad-meta")
+	if err := os.MkdirAll(badMetaDir, 0o755); err != nil {
+		t.Fatalf("mkdir @bad-meta: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(badMetaDir, vault.ProjectMetadataFileName), []byte("{not json"), 0o644); err != nil {
+		t.Fatalf("write bad metadata: %v", err)
+	}
+
+	ghostPath := "projects/@test-project/doc-ghost-1.json"
+	if err := document.NewFileWriter(v).WriteFile(ghostPath, document.NewDocumentFile("@ghost", "Ghost", nil)); err != nil {
+		t.Fatalf("write ghost doc: %v", err)
+	}
+
+	corruptPaths, err := idx.ScanAndIndexVault(ctx)
+	if err != nil {
+		t.Fatalf("ScanAndIndexVault: %v", err)
+	}
+	if _, err := docStore.GetByPath(ctx, validPath); err != nil {
+		t.Errorf("valid doc not indexed: %v", err)
+	}
+	for _, want := range []string{"projects/@Work", "projects/@bad-meta", ghostPath} {
+		found := false
+		for _, p := range corruptPaths {
+			if p == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("corruptPaths = %v, missing %s", corruptPaths, want)
+		}
+	}
+	if _, err := docStore.GetByPathIncludingDeleted(ctx, ghostPath); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("ghost doc lookup err = %v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestIndexer_IndexDocument_UsesMetaTimestamps(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, docStore := newTestIndexer(db, v)
+	ctx := context.Background()
+
+	ts := time.Date(2025, 1, 2, 3, 4, 5, 678e6, time.UTC)
+	docFile := document.NewDocumentFile("@test-project", "Dated", nil)
+	docFile.Meta.Created = ts
+	docFile.Meta.Updated = ts.In(time.FixedZone("UTC+2", 2*3600))
+	docPath := "projects/@test-project/doc-dated-1.json"
+	if err := document.NewFileWriter(v).WriteFile(docPath, docFile); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	for range 2 {
+		if err := idx.IndexDocument(ctx, docPath); err != nil {
+			t.Fatalf("IndexDocument: %v", err)
+		}
+	}
+
+	doc, err := docStore.GetByPath(ctx, docPath)
+	if err != nil {
+		t.Fatalf("GetByPath: %v", err)
+	}
+	if doc.UpdatedAt != "2025-01-02T03:04:05.678Z" {
+		t.Errorf("UpdatedAt = %q, want 2025-01-02T03:04:05.678Z", doc.UpdatedAt)
+	}
+	if doc.CreatedAt != "2025-01-02T03:04:05.678Z" {
+		t.Errorf("CreatedAt = %q, want 2025-01-02T03:04:05.678Z", doc.CreatedAt)
+	}
+}
+
+func writeArchivableDocument(t *testing.T, v *vault.Vault, relPath, title string, archived bool) {
+	t.Helper()
+	docFile := document.NewDocumentFile("@test-project", title, nil)
+	docFile.Meta.Archived = archived
+	docFile.Blocks = []document.BlockNoteBlock{{
+		ID:      "b1",
+		Type:    "paragraph",
+		Content: mustMarshalContent([]document.BlockNoteContent{{Type: "text", Text: title}}),
+	}}
+	if err := document.NewFileWriter(v).WriteFile(relPath, docFile); err != nil {
+		t.Fatalf("WriteFile %s: %v", relPath, err)
+	}
+}
+
+func TestScanAndIndexVault_ArchivedFlagFromFile(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, docStore := newTestIndexer(db, v)
+	ftsStore := search.NewStore(db)
+	ctx := context.Background()
+
+	archivedPath := "projects/@test-project/doc-archived-1.json"
+	activePath := "projects/@test-project/doc-active-1.json"
+	writeArchivableDocument(t, v, archivedPath, "Shelvednote", true)
+	writeArchivableDocument(t, v, activePath, "Livenote", false)
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("ScanAndIndexVault: %v", err)
+	}
+
+	if _, err := docStore.GetByPath(ctx, archivedPath); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("archived GetByPath err = %v, want sql.ErrNoRows", err)
+	}
+	row, err := docStore.GetByPathIncludingDeleted(ctx, archivedPath)
+	if err != nil {
+		t.Fatalf("GetByPathIncludingDeleted: %v", err)
+	}
+	if row.DeletedAt == "" {
+		t.Error("archived doc row should be soft-deleted")
+	}
+	hits, err := ftsStore.Search(ctx, "Shelvednote")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(hits) != 0 {
+		t.Errorf("archived doc in FTS: %v", hits)
+	}
+	if _, err := docStore.GetByPath(ctx, activePath); err != nil {
+		t.Errorf("active doc not indexed: %v", err)
+	}
+
+	writeArchivableDocument(t, v, archivedPath, "Shelvednote", false)
+	if err := idx.IndexDocument(ctx, archivedPath); err != nil {
+		t.Fatalf("IndexDocument after unarchive: %v", err)
+	}
+	if _, err := docStore.GetByPath(ctx, archivedPath); err != nil {
+		t.Errorf("unarchived doc should be active: %v", err)
+	}
+	hits, err = ftsStore.Search(ctx, "Shelvednote")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Errorf("unarchived doc FTS hits = %v, want 1", hits)
+	}
+}
+
+func TestScanAndIndexVault_BackfillsDBArchiveStateIntoFiles(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, docStore := newTestIndexer(db, v)
+	projectStore := project.NewStore(db)
+	ctx := context.Background()
+
+	if _, err := db.Exec("DELETE FROM kv WHERE key = 'archive_backfill_pending'"); err != nil {
+		t.Fatalf("clear marker: %v", err)
+	}
+
+	const oldAlias = "@old-project"
+	if err := v.WriteProjectMetadata(&vault.ProjectMetadata{
+		Alias:     oldAlias,
+		Name:      "Old",
+		CreatedAt: time.Now().Format(time.RFC3339),
+		UpdatedAt: time.Now().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("WriteProjectMetadata: %v", err)
+	}
+	docPath := "projects/@test-project/doc-legacy-1.json"
+	writeArchivableDocument(t, v, docPath, "Legacy", false)
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("initial scan: %v", err)
+	}
+	if err := docStore.SoftDelete(ctx, docPath); err != nil {
+		t.Fatalf("SoftDelete doc: %v", err)
+	}
+	proj, err := projectStore.GetByAlias(ctx, oldAlias)
+	if err != nil {
+		t.Fatalf("GetByAlias: %v", err)
+	}
+	if err := projectStore.SoftDelete(ctx, proj.ID); err != nil {
+		t.Fatalf("SoftDelete project: %v", err)
+	}
+
+	if _, err := db.Exec("INSERT INTO kv (key, value) VALUES ('archive_backfill_pending', '1')"); err != nil {
+		t.Fatalf("set marker: %v", err)
+	}
+	if err := idx.BackfillArchiveFlags(ctx); err != nil {
+		t.Fatalf("BackfillArchiveFlags: %v", err)
+	}
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("upgrade scan: %v", err)
+	}
+
+	df, err := document.NewFileReader(v).ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if !df.Meta.Archived {
+		t.Error("backfill should write archived:true into the doc file")
+	}
+	meta, err := v.ReadProjectMetadata(oldAlias)
+	if err != nil {
+		t.Fatalf("ReadProjectMetadata: %v", err)
+	}
+	if !meta.Archived {
+		t.Error("backfill should write archived:true into the project metadata")
+	}
+	var pending int
+	if err := db.QueryRow("SELECT COUNT(*) FROM kv WHERE key = 'archive_backfill_pending'").Scan(&pending); err != nil {
+		t.Fatalf("count marker: %v", err)
+	}
+	if pending != 0 {
+		t.Error("backfill marker should be cleared")
+	}
+
+	freshDB, _ := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, freshDB)
+	freshIdx, freshDocs := newTestIndexer(freshDB, v)
+	if err := freshIdx.BackfillArchiveFlags(ctx); err != nil {
+		t.Fatalf("fresh BackfillArchiveFlags: %v", err)
+	}
+	if _, err := freshIdx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("rebuild scan: %v", err)
+	}
+	if _, err := freshDocs.GetByPath(ctx, docPath); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("rebuilt index resurrected archived doc: err = %v", err)
+	}
+	if _, err := project.NewStore(freshDB).GetByAlias(ctx, oldAlias); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("rebuilt index resurrected archived project: err = %v", err)
+	}
+}
+
+func TestScanAndIndexVault_SkipsUnchangedFiles(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, _ := newTestIndexer(db, v)
+	ctx := context.Background()
+
+	docPath := createTestDocument(t, v, "@test-project", "Original Title", []string{})
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	if _, err := db.Exec("UPDATE doc SET title = 'sentinel' WHERE path = ?", docPath); err != nil {
+		t.Fatalf("set sentinel: %v", err)
+	}
+
+	title := func() string {
+		t.Helper()
+		var got string
+		if err := db.QueryRow("SELECT title FROM doc WHERE path = ?", docPath).Scan(&got); err != nil {
+			t.Fatalf("read title: %v", err)
+		}
+		return got
+	}
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("second scan: %v", err)
+	}
+	if got := title(); got != "sentinel" {
+		t.Errorf("unchanged file was re-indexed: title = %q", got)
+	}
+
+	abs, err := v.DocumentPath(docPath)
+	if err != nil {
+		t.Fatalf("DocumentPath: %v", err)
+	}
+	later := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(abs, later, later); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("third scan: %v", err)
+	}
+	if got := title(); got != "Original Title" {
+		t.Errorf("changed file not re-indexed: title = %q", got)
+	}
+}
+
+func TestScanAndIndexVault_AfterClearIndexRebuildsSearch(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+	idx, _ := newTestIndexer(db, v)
+	ftsStore := search.NewStore(db)
+	ctx := context.Background()
+
+	createTestDocument(t, v, "@test-project", "Quokkanote", []string{})
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+	if err := idx.ClearIndex(ctx); err != nil {
+		t.Fatalf("ClearIndex: %v", err)
+	}
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("rescan: %v", err)
+	}
+	hits, err := ftsStore.Search(ctx, "Quokkanote")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Errorf("search hits after ClearIndex+scan = %v, want 1", hits)
 	}
 }
