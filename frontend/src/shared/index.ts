@@ -72,7 +72,5 @@ export {
 	type TooltipPlacement,
 	type TooltipProps,
 	useToast,
-	WithTooltip,
-	type WithTooltipProps,
 } from "./ui";
 export { cn } from "./utils/cn";
