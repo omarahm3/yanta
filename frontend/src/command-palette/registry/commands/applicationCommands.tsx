@@ -94,10 +94,7 @@ export function registerApplicationCommands(
 				const current = usePreferencesStore.getState().overrides?.appearance?.theme ?? "dark";
 				const next = current === "dark" ? "light" : current === "light" ? "system" : "dark";
 				try {
-					await usePreferencesStore.getState().saveOverrides({
-						...usePreferencesStore.getState().overrides,
-						appearance: { ...usePreferencesStore.getState().overrides?.appearance, theme: next },
-					});
+					await usePreferencesStore.getState().saveOverrides({ appearance: { theme: next } });
 					notification.info(`Theme: ${next}`);
 				} catch {
 					notification.error("Failed to change theme");

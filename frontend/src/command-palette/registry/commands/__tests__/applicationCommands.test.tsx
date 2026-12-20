@@ -150,7 +150,7 @@ describe("registerApplicationCommands", () => {
 	it("registers toggle-theme that cycles dark → light → system", async () => {
 		const saveMock = vi.fn().mockResolvedValue(undefined);
 		vi.mocked(usePreferencesStore.getState).mockReturnValue({
-			overrides: { appearance: { theme: "dark" } },
+			overrides: { appearance: { theme: "dark" }, layout: { maxPanes: 2 } },
 			saveOverrides: saveMock,
 		} as unknown as ReturnType<typeof usePreferencesStore.getState>);
 
@@ -165,11 +165,7 @@ describe("registerApplicationCommands", () => {
 
 		await themeCommand?.action();
 
-		expect(saveMock).toHaveBeenCalledWith(
-			expect.objectContaining({
-				appearance: expect.objectContaining({ theme: "light" }),
-			}),
-		);
+		expect(saveMock).toHaveBeenCalledWith({ appearance: { theme: "light" } });
 	});
 
 	it("toggle-theme surfaces an error notification if persistence fails", async () => {
