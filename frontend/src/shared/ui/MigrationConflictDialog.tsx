@@ -72,8 +72,8 @@ const VaultStatsCard: React.FC<VaultStatsCardProps> = ({ title, path, stats, var
 interface StrategyOptionProps {
 	strategy: SelectableMigrationStrategy;
 	selected: boolean;
+	tabbable: boolean;
 	onSelect: (strategy: SelectableMigrationStrategy) => void;
-	onFocus: (strategy: SelectableMigrationStrategy) => void;
 	optionRef?: React.Ref<HTMLButtonElement>;
 	title: string;
 	description: string;
@@ -91,8 +91,8 @@ type SelectableMigrationStrategy = (typeof strategyOrder)[number];
 const StrategyOption: React.FC<StrategyOptionProps> = ({
 	strategy,
 	selected,
+	tabbable,
 	onSelect,
-	onFocus,
 	optionRef,
 	title,
 	description,
@@ -103,10 +103,9 @@ const StrategyOption: React.FC<StrategyOptionProps> = ({
 			ref={optionRef}
 			type="button"
 			onClick={() => onSelect(strategy)}
-			onFocus={() => onFocus(strategy)}
 			role="radio"
 			aria-checked={selected}
-			tabIndex={selected ? 0 : -1}
+			tabIndex={tabbable ? 0 : -1}
 			className={`w-full text-left p-3 rounded-lg border transition-colors ${
 				selected
 					? "border-accent bg-accent/10 backdrop-blur-sm"
@@ -143,9 +142,7 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 	onConfirm,
 	isLoading = false,
 }) => {
-	const [selectedStrategy, setSelectedStrategy] = useState<SelectableMigrationStrategy>(
-		MigrationStrategy.StrategyUseRemote,
-	);
+	const [selectedStrategy, setSelectedStrategy] = useState<SelectableMigrationStrategy | null>(null);
 	const optionRefs = useRef<Record<SelectableMigrationStrategy, HTMLButtonElement | null>>({
 		[MigrationStrategy.StrategyUseRemote]: null,
 		[MigrationStrategy.StrategyUseLocal]: null,
@@ -153,8 +150,12 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 	});
 
 	const handleConfirm = () => {
+		if (selectedStrategy === null) return;
 		onConfirm(selectedStrategy);
 	};
+
+	const isTabbable = (strategy: SelectableMigrationStrategy) =>
+		selectedStrategy === null ? strategy === strategyOrder[0] : selectedStrategy === strategy;
 
 	const focusStrategy = (strategy: SelectableMigrationStrategy) => {
 		setSelectedStrategy(strategy);
@@ -162,11 +163,6 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 	};
 
 	const handleStrategyKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-		const currentIndex = strategyOrder.indexOf(selectedStrategy);
-		if (currentIndex === -1) {
-			return;
-		}
-
 		if (
 			event.key !== "ArrowDown" &&
 			event.key !== "ArrowRight" &&
@@ -178,15 +174,20 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 
 		event.preventDefault();
 
+		if (selectedStrategy === null) {
+			focusStrategy(strategyOrder[0]);
+			return;
+		}
+
+		const currentIndex = strategyOrder.indexOf(selectedStrategy);
 		const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
 		const nextIndex = (currentIndex + direction + strategyOrder.length) % strategyOrder.length;
 		focusStrategy(strategyOrder[nextIndex]);
 	};
 
-	// Reset selection when dialog opens
 	React.useEffect(() => {
 		if (isOpen) {
-			setSelectedStrategy(MigrationStrategy.StrategyUseRemote);
+			setSelectedStrategy(null);
 		}
 	}, [isOpen]);
 
@@ -241,20 +242,20 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 							<StrategyOption
 								strategy={MigrationStrategy.StrategyUseRemote}
 								selected={selectedStrategy === MigrationStrategy.StrategyUseRemote}
+								tabbable={isTabbable(MigrationStrategy.StrategyUseRemote)}
 								onSelect={setSelectedStrategy}
-								onFocus={setSelectedStrategy}
 								optionRef={(element) => {
 									optionRefs.current[MigrationStrategy.StrategyUseRemote] = element;
 								}}
-								title="Use Target (Recommended)"
+								title="Use Target"
 								description="Keep the target vault data and discard your local data. Best when syncing to an existing shared repository."
 								warning="Your local vault data will be discarded"
 							/>
 							<StrategyOption
 								strategy={MigrationStrategy.StrategyUseLocal}
 								selected={selectedStrategy === MigrationStrategy.StrategyUseLocal}
+								tabbable={isTabbable(MigrationStrategy.StrategyUseLocal)}
 								onSelect={setSelectedStrategy}
-								onFocus={setSelectedStrategy}
 								optionRef={(element) => {
 									optionRefs.current[MigrationStrategy.StrategyUseLocal] = element;
 								}}
@@ -265,13 +266,13 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 							<StrategyOption
 								strategy={MigrationStrategy.StrategyMergeBoth}
 								selected={selectedStrategy === MigrationStrategy.StrategyMergeBoth}
+								tabbable={isTabbable(MigrationStrategy.StrategyMergeBoth)}
 								onSelect={setSelectedStrategy}
-								onFocus={setSelectedStrategy}
 								optionRef={(element) => {
 									optionRefs.current[MigrationStrategy.StrategyMergeBoth] = element;
 								}}
 								title="Merge Both"
-								description="Copy local files that don't exist in target. Existing target files are preserved."
+								description="Copy local files that don't exist in target and combine same-day journal entries. Stops without changes if a note differs in both."
 							/>
 						</div>
 					</div>
@@ -281,7 +282,11 @@ export const MigrationConflictDialog: React.FC<MigrationConflictDialogProps> = (
 					<Button variant="ghost" onClick={onCancel} disabled={isLoading}>
 						Cancel
 					</Button>
-					<Button variant="primary" onClick={handleConfirm} disabled={isLoading}>
+					<Button
+						variant="primary"
+						onClick={handleConfirm}
+						disabled={isLoading || selectedStrategy === null}
+					>
 						{isLoading ? "Migrating..." : "Proceed with Migration"}
 					</Button>
 				</DialogFooter>

@@ -241,7 +241,7 @@ describe("accessibility baseline (axe)", () => {
 		expect(criticalOrSerious(await axe(dialog, AXE_OPTIONS))).toEqual([]);
 		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveAttribute(
 			"aria-checked",
-			"true",
+			"false",
 		);
 	});
 
