@@ -5,7 +5,11 @@ on:
     tags: [ "v*" ]
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: ci
     uses: ./.github/workflows/build-release.yml
     with:
       version: ${{ github.ref_name }}
@@ -35,8 +39,28 @@ jobs:
         # must sideload it with a trusted certificate; the .exe installer remains
         # the normal double-click Windows download.
         find artifacts -type f -exec cp {} release/ \;
+        (cd release && sha256sum -- * > SHA256SUMS)
         echo "=== Release files ==="
         ls -lh release/
+
+    - name: Sign SHA256SUMS
+      env:
+        MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+      run: |
+        [ -n "$MINISIGN_SECRET_KEY" ] || { echo "MINISIGN_SECRET_KEY secret is not set" >&2; exit 1; }
+        # SLH-DSA keys need minisign >= 2.0; apt ships 0.1x, so use the pinned upstream build.
+        MS_VERSION=2.0.1
+        MS_SHA256=a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d
+        curl -fsSL -o "$RUNNER_TEMP/minisign.tar.gz" "https://github.com/jedisct1/minisign/releases/download/$MS_VERSION/minisign-$MS_VERSION-linux.tar.gz"
+        echo "$MS_SHA256  $RUNNER_TEMP/minisign.tar.gz" | sha256sum -c -
+        tar xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+        MINISIGN="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
+        chmod +x "$MINISIGN"
+        umask 077
+        printf '%s\n' "$MINISIGN_SECRET_KEY" > "$RUNNER_TEMP/minisign.key"
+        "$MINISIGN" -S -s "$RUNNER_TEMP/minisign.key" -m release/SHA256SUMS
+        rm "$RUNNER_TEMP/minisign.key"
+        test -f release/SHA256SUMS.minisig2
 
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
