@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../shared/utils/cn";
 import type { ProjectOption } from "./ProjectPicker";
 
@@ -48,6 +48,8 @@ export const QuickEditor: React.FC<QuickEditorProps> = ({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const mirrorRef = useRef<HTMLDivElement>(null);
 	const projectListRef = useRef<HTMLDivElement>(null);
+	const listId = useId();
+	const optionId = (index: number) => `${listId}-opt-${index}`;
 	const [cursorPosition, setCursorPosition] = useState(0);
 	const [highlightedIndex, setHighlightedIndex] = useState(0);
 	const [listDismissed, setListDismissed] = useState(false);
@@ -235,6 +237,10 @@ export const QuickEditor: React.FC<QuickEditorProps> = ({
 				onKeyDown={handleKeyDown}
 				maxLength={maxLength}
 				placeholder={placeholder}
+				aria-label="Quick capture note"
+				aria-autocomplete="list"
+				aria-controls={showProjectList ? listId : undefined}
+				aria-activedescendant={showProjectList ? optionId(highlightedIndex) : undefined}
 				className="relative w-full h-full min-h-[80px] p-3 bg-transparent border-0 font-mono text-sm leading-relaxed resize-none focus:outline-none text-transparent caret-text-bright placeholder:text-text-dim"
 				style={{ caretColor: "var(--color-text-bright)" }}
 			/>
@@ -242,6 +248,9 @@ export const QuickEditor: React.FC<QuickEditorProps> = ({
 			{showProjectList && (
 				<div
 					ref={projectListRef}
+					id={listId}
+					role="listbox"
+					aria-label="Projects"
 					data-testid="project-list"
 					className="project-list-scroll bg-surface text-text border border-border rounded-lg z-50 overflow-y-auto w-max max-w-[18rem] max-h-[5.75rem] py-0.5 text-xs shadow-[var(--elevation-3)]"
 					style={
@@ -253,8 +262,10 @@ export const QuickEditor: React.FC<QuickEditorProps> = ({
 					{filteredProjects.map((project, index) => (
 						<button
 							key={project.id}
+							id={optionId(index)}
 							type="button"
 							role="option"
+							tabIndex={-1}
 							data-highlighted={index === highlightedIndex}
 							aria-selected={index === highlightedIndex}
 							onClick={() => insertProject(project.alias)}

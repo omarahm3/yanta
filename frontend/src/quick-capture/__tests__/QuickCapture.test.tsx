@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DialogProvider } from "../../app/context";
 import { HotkeyProvider } from "../../hotkeys";
 import { UserProgressProvider } from "../../onboarding";
@@ -88,6 +88,10 @@ describe("QuickCapture", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
 	});
 
 	it("renders all components", async () => {
@@ -421,6 +425,45 @@ describe("QuickCapture", () => {
 		expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
 		// Window must NOT close immediately — the success bar has to stay actionable.
 		expect(mockClose).not.toHaveBeenCalled();
+	});
+
+	describe("auto-close after save-and-close", () => {
+		const saveAndWaitForSuccessBar = async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+			renderQuickCapture();
+
+			const textarea = await screen.findByRole("textbox");
+			fireEvent.change(textarea, { target: { value: "Test note" } });
+			fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+			await screen.findByText("Saved ✓");
+			return textarea;
+		};
+
+		it("stays open when text is typed during the save-and-close window", async () => {
+			const textarea = await saveAndWaitForSuccessBar();
+
+			fireEvent.change(textarea, { target: { value: "follow-up" } });
+			act(() => {
+				vi.advanceTimersByTime(4000);
+			});
+
+			expect(mockClose).not.toHaveBeenCalled();
+			expect(screen.getByRole("textbox")).toHaveValue("follow-up");
+			expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+		});
+
+		it("closes when the editor is still empty", async () => {
+			await saveAndWaitForSuccessBar();
+
+			act(() => {
+				vi.advanceTimersByTime(4000);
+			});
+
+			expect(mockClose).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it("Undo in the success bar calls DeleteEntry and returns to the editor", async () => {

@@ -2,7 +2,6 @@ import { System, Window } from "@wailsio/runtime";
 import { Minus, Square, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
-import { BackgroundQuit } from "../../../bindings/yanta/internal/system/service";
 import { IsFrameless } from "../../../bindings/yanta/internal/window/service";
 import logoImage from "../../assets/images/logo-universal.png";
 import { cn } from "../../shared/utils/cn";
@@ -59,7 +58,7 @@ export const TitleBar: React.FC = () => {
 	}, []);
 
 	const handleClose = useCallback(() => {
-		BackgroundQuit();
+		Window.Close();
 	}, []);
 
 	if (platform === null) {
@@ -101,35 +100,37 @@ export const TitleBar: React.FC = () => {
 				</div>
 			)}
 
-			<div className="flex items-center gap-1">
-				<button
-					type="button"
-					className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-text hover:bg-bg-dark transition-colors"
-					onClick={handleMinimize}
-					title="Minimize"
-					aria-label="Minimize window"
-				>
-					<Minus className="w-3.5 h-3.5" />
-				</button>
-				<button
-					type="button"
-					className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-text hover:bg-bg-dark transition-colors"
-					onClick={handleMaximize}
-					title="Maximize"
-					aria-label="Maximize window"
-				>
-					<Square className="w-3 h-3" />
-				</button>
-				<button
-					type="button"
-					className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-red hover:bg-red/10 transition-colors"
-					onClick={handleClose}
-					title="Close"
-					aria-label="Close window"
-				>
-					<X className="w-3.5 h-3.5" />
-				</button>
-			</div>
+			{!isMac && (
+				<div className="flex items-center gap-1">
+					<button
+						type="button"
+						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-text hover:bg-bg-dark transition-colors"
+						onClick={handleMinimize}
+						title="Minimize"
+						aria-label="Minimize window"
+					>
+						<Minus className="w-3.5 h-3.5" />
+					</button>
+					<button
+						type="button"
+						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-text hover:bg-bg-dark transition-colors"
+						onClick={handleMaximize}
+						title="Maximize"
+						aria-label="Maximize window"
+					>
+						<Square className="w-3 h-3" />
+					</button>
+					<button
+						type="button"
+						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-red hover:bg-red/10 transition-colors"
+						onClick={handleClose}
+						title="Close"
+						aria-label="Close window"
+					>
+						<X className="w-3.5 h-3.5" />
+					</button>
+				</div>
+			)}
 		</div>
 	);
 };

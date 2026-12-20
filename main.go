@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	runtimePkg "runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -53,47 +52,14 @@ func main() {
 
 func run() {
 	if err := config.Init(); err != nil {
-		writeStartupError(fmt.Sprintf("Failed to initialize config: %v", err))
-		log.Fatalf("failed to initialize config: %v", err)
+		fatalStartup(fmt.Sprintf("Failed to initialize config: %v", err))
 	}
 
 	if err := logger.InitFromEnv(); err != nil {
-		writeStartupError(fmt.Sprintf("Failed to initialize logger: %v", err))
-		log.Fatalf("failed to initialize logger: %v", err)
+		fatalStartup(fmt.Sprintf("Failed to initialize logger: %v", err))
 	}
-
-	graphicsState := app.ConfigureGraphicsEnvironment()
 
 	logger.Info("starting YANTA...")
-
-	a, err := app.New(app.Config{DBPath: db.DefaultPath()})
-	if err != nil {
-		writeStartupError(fmt.Sprintf("Failed to create app: %v", err))
-		logger.Fatalf("failed to create app: %v", err)
-	}
-
-	logger.Debug("application container created")
-
-	if err := a.StartMCPIfEnabled(); err != nil {
-		logger.Errorf("failed to start MCP server: %v", err)
-	}
-
-	startHidden := config.GetStartHidden()
-	logger.Infof("start_hidden config: %v", startHidden)
-
-	frameless := config.IsLinuxFrameless()
-	logger.Infof(
-		"platform: %s, frameless: %v, linux_window_mode: %s",
-		runtimePkg.GOOS,
-		frameless,
-		config.GetLinuxWindowMode(),
-	)
-
-	savedGeom := config.GetWindowGeometry()
-	logger.Infof("saved window geometry: X=%d Y=%d W=%d H=%d maximised=%v",
-		savedGeom.X, savedGeom.Y, savedGeom.Width, savedGeom.Height, savedGeom.Maximised)
-
-	customAssetHandler := createCustomAssetHandler(a.Bindings.Assets)
 
 	// Check if this is a quick capture launch
 	isQuickLaunch := hasQuickFlag(os.Args)
@@ -106,6 +72,7 @@ func run() {
 	// its platform backend (D-Bus on Linux, etc.) is started with the app.
 	notifier := notifications.New()
 
+	var a *app.App
 	wailsApp := application.New(application.Options{
 		Name:        "YANTA",
 		Description: "Your Advanced Note Taking Application",
@@ -135,35 +102,64 @@ func run() {
 			},
 		},
 
-		Services: []application.Service{
-			application.NewService(a.Bindings.Projects),
-			application.NewService(a.Bindings.Documents),
-			application.NewService(a.Bindings.Tags),
-			application.NewService(a.Bindings.Search),
-			application.NewService(a.Bindings.Plugins),
-			application.NewService(a.Bindings.System),
-			application.NewService(a.Bindings.Assets),
-			application.NewService(a.Bindings.Journal),
-			application.NewService(a.Bindings.Config),
-			application.NewService(a.Bindings.Backup),
-			application.NewService(a.Bindings.Export),
-			application.NewService(a.Bindings.ProjectCommands),
-			application.NewService(a.Bindings.GlobalCommands),
-			application.NewService(a.Bindings.DocumentCommands),
-			application.NewService(a.Bindings.MCP),
-			application.NewService(windowcfg.NewService()),
-			application.NewService(notifier),
-		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 			Middleware: application.ChainMiddleware(
-				customAssetHandler,
+				createCustomAssetHandler(func() *asset.Service { return a.Bindings.Assets }),
 			),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		ShouldQuit: func() bool { return a.ShouldQuit() },
 	})
+
+	graphicsState := app.ConfigureGraphicsEnvironment()
+
+	a, err := app.New(app.Config{DBPath: db.DefaultPath()})
+	if err != nil {
+		logger.Errorf("failed to create app: %v", err)
+		fatalStartup(fmt.Sprintf("Failed to create app: %v", err))
+	}
+
+	logger.Debug("application container created")
+
+	wailsApp.RegisterService(application.NewService(a.Bindings.Projects))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Documents))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Tags))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Search))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Plugins))
+	wailsApp.RegisterService(application.NewService(a.Bindings.System))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Assets))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Journal))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Config))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Backup))
+	wailsApp.RegisterService(application.NewService(a.Bindings.Export))
+	wailsApp.RegisterService(application.NewService(a.Bindings.ProjectCommands))
+	wailsApp.RegisterService(application.NewService(a.Bindings.GlobalCommands))
+	wailsApp.RegisterService(application.NewService(a.Bindings.DocumentCommands))
+	wailsApp.RegisterService(application.NewService(a.Bindings.MCP))
+	wailsApp.RegisterService(application.NewService(windowcfg.NewService()))
+	wailsApp.RegisterService(application.NewService(notifier))
+
+	if err := a.StartMCPIfEnabled(); err != nil {
+		logger.Errorf("failed to start MCP server: %v", err)
+	}
+
+	startHidden := config.GetStartHidden()
+	logger.Infof("start_hidden config: %v", startHidden)
+
+	frameless := config.IsLinuxFrameless()
+	logger.Infof(
+		"platform: %s, frameless: %v, linux_window_mode: %s",
+		runtimePkg.GOOS,
+		frameless,
+		config.GetLinuxWindowMode(),
+	)
+
+	savedGeom := config.GetWindowGeometry()
+	logger.Infof("saved window geometry: X=%d Y=%d W=%d H=%d maximised=%v",
+		savedGeom.X, savedGeom.Y, savedGeom.Width, savedGeom.Height, savedGeom.Maximised)
 
 	a.SetWailsApp(wailsApp)
 	a.SetNotifier(notifier)
@@ -384,47 +380,20 @@ func run() {
 		a.Shutdown()
 	})
 
-	isQuitting := false
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		logger.Debug("WindowClosing event fired")
-		if isQuitting {
-			logger.Debug("quit already in progress, allowing close")
+		if a.QuitApproved() {
+			logger.Debug("quit already approved, allowing close")
 			return
 		}
 
+		e.Cancel()
 		if a.BeforeClose() {
 			logger.Debug("Window close prevented, hiding to background")
-			e.Cancel()
-		} else {
-			logger.Debug("Window close allowed, flushing dirty editors before quit")
-			e.Cancel()
-			isQuitting = true
-
-			flushDone := make(chan struct{})
-			var flushOnce sync.Once
-			unsubscribeAck := wailsApp.Event.On(
-				"yanta/app/flush-dirty:ack",
-				func(event *application.CustomEvent) {
-					logger.Debug("Received flush-dirty ack from frontend")
-					// Guard the close: the frontend may ack more than once, and
-					// closing an already-closed channel panics.
-					flushOnce.Do(func() { close(flushDone) })
-				},
-			)
-
-			wailsApp.Event.Emit("yanta/app/flush-dirty", nil)
-
-			go func() {
-				select {
-				case <-flushDone:
-					logger.Debug("Frontend flush completed, quitting")
-				case <-time.After(3 * time.Second):
-					logger.Warn("Frontend flush timed out (3s), quitting anyway")
-				}
-				unsubscribeAck()
-				wailsApp.Quit()
-			}()
+			return
 		}
+		logger.Debug("Window close allowed, quitting")
+		wailsApp.Quit()
 	})
 
 	saveGeometry := func() {
@@ -487,21 +456,31 @@ func run() {
 	logger.Debug("Wails application exited")
 }
 
-func writeStartupError(message string) {
+func fatalStartup(message string) {
+	body := message
+	if path := writeStartupError(message); path != "" {
+		body += "\n\nDetails: " + path
+	}
+	showStartupErrorDialog(body)
+	log.Fatal(message)
+}
+
+func writeStartupError(message string) string {
 	root := config.GetAppRootDirectory()
 	if root == "" {
 		root = config.GetDataDirectory()
 	}
 	errorFile := filepath.Join(root, "startup-error.log")
 	if err := os.MkdirAll(filepath.Dir(errorFile), 0o755); err != nil {
-		return
+		return ""
 	}
 	f, err := os.OpenFile(errorFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 	if err != nil {
-		return
+		return ""
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "[%s] %s\n", time.Now().Format("2006-01-02 15:04:05"), message)
+	return errorFile
 }
 
 func getWindowsCustomTheme() application.ThemeSettings {
@@ -558,7 +537,7 @@ func buildSingleInstanceID() string {
 	normalized := strings.ToLower(filepath.Clean(absRoot))
 	hash := sha1.Sum([]byte(normalized))
 	suffix := hex.EncodeToString(hash[:8])
-	return "com.yanta.app." + suffix
+	return "com.yanta.app.h" + suffix
 }
 
 // hasQuickFlag checks if --quick or -q flag is present in args
@@ -571,14 +550,12 @@ func hasQuickFlag(args []string) bool {
 	return false
 }
 
-func createCustomAssetHandler(assetService *asset.Service) application.Middleware {
-	uploadHandler := asset.NewUploadHandler(assetService)
-
+func createCustomAssetHandler(assetService func() *asset.Service) application.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Handle asset uploads via HTTP POST (bypasses Wails RPC URL length limits)
 			if strings.HasPrefix(r.URL.Path, "/api/upload") {
-				uploadHandler.ServeHTTP(w, r)
+				asset.NewUploadHandler(assetService()).ServeHTTP(w, r)
 				return
 			}
 

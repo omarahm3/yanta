@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -60,6 +62,9 @@ type App struct {
 
 	mcpVault   mcp.Vault
 	mcpManager *mcpctl.Manager
+
+	quitRequested atomic.Bool
+	quitApproved  atomic.Bool
 }
 
 type Config struct {
@@ -396,6 +401,57 @@ func backgroundRecoveryMessage(goos string) string {
 		return "YANTA is running in the background. Press Ctrl+Shift+Y anywhere to restore, or click the system tray icon."
 	}
 	return "YANTA is running in the background. Click the system tray icon to restore."
+}
+
+// ShouldQuit gates every Wails quit path: the first call asks the frontend to
+// flush dirty editors and vetoes the quit, then quits for real once the
+// frontend acks or the timeout passes.
+func (a *App) ShouldQuit() bool {
+	if a.quitApproved.Load() {
+		return true
+	}
+	if !a.quitRequested.CompareAndSwap(false, true) {
+		return false
+	}
+	logger.Debug("quit requested, flushing dirty editors first")
+	flushThenQuit(
+		func(name string, cb func()) func() {
+			return a.wailsApp.Event.On(name, func(*application.CustomEvent) { cb() })
+		},
+		func(name string) { a.wailsApp.Event.Emit(name, nil) },
+		func() {
+			a.quitApproved.Store(true)
+			a.wailsApp.Quit()
+		},
+		3*time.Second,
+	)
+	return false
+}
+
+func (a *App) QuitApproved() bool {
+	return a.quitApproved.Load()
+}
+
+func flushThenQuit(on func(name string, cb func()) func(), emit func(name string), quit func(), timeout time.Duration) {
+	flushDone := make(chan struct{})
+	var flushOnce sync.Once
+	off := on("yanta/app/flush-dirty:ack", func() {
+		logger.Debug("Received flush-dirty ack from frontend")
+		flushOnce.Do(func() { close(flushDone) })
+	})
+
+	emit("yanta/app/flush-dirty")
+
+	go func() {
+		select {
+		case <-flushDone:
+			logger.Debug("Frontend flush completed, quitting")
+		case <-time.After(timeout):
+			logger.Warnf("Frontend flush timed out (%s), quitting anyway", timeout)
+		}
+		off()
+		quit()
+	}()
 }
 
 func (a *App) OnShutdown() {
