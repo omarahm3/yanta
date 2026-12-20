@@ -179,9 +179,12 @@ export function useJournalController({
 		loadDates();
 	}, [projectAlias, notifyError]);
 
-	// Reset highlighted index when entries change
 	useEffect(() => {
 		setHighlightedIndex(0);
+	}, [projectAlias, date]);
+
+	useEffect(() => {
+		setHighlightedIndex((prev) => Math.min(prev, Math.max(0, entries.length - 1)));
 	}, [entries]);
 
 	const sidebarSections = useSidebarSections({
@@ -259,12 +262,13 @@ export function useJournalController({
 					});
 				} catch (err) {
 					BackendLogger.error("Failed to delete entries:", err);
+					notifyError("Failed to delete journal entries");
 				} finally {
 					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
 				}
 			},
 		});
-	}, [deleteEntry, restoreEntries, clearSelection, notifySuccess]);
+	}, [deleteEntry, restoreEntries, clearSelection, notifySuccess, notifyError]);
 
 	// Open promote dialog for selected entries
 	const handlePromoteSelected = useCallback(async () => {

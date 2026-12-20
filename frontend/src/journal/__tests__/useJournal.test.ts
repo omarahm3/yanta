@@ -367,4 +367,50 @@ describe("useJournal", () => {
 
 		expect(result.current.selectedIds.size).toBe(0);
 	});
+	it("stale restoreEntries after a date change does not overwrite the current day", async () => {
+		const { GetActiveEntries, RestoreEntry } = await import(
+			"../../../bindings/yanta/internal/journal/wailsservice"
+		);
+		const mockGet = GetActiveEntries as ReturnType<typeof vi.fn>;
+		const mockRestore = RestoreEntry as ReturnType<typeof vi.fn>;
+		mockRestore.mockResolvedValue(undefined);
+		mockGet.mockImplementation((_alias: string, date: string) =>
+			Promise.resolve(
+				date === "2026-01-29" ? [{ ...mockEntries[0], id: "m1" }] : [{ ...mockEntries[1], id: "t1" }],
+			),
+		);
+
+		const { result } = renderHook(() => useJournal({ projectAlias: "personal", date: "2026-01-29" }));
+		await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(["m1"]));
+		const staleRestore = result.current.restoreEntries;
+
+		act(() => result.current.setDate("2026-01-30"));
+		await waitFor(() => expect(result.current.entries.map((e) => e.id)).toEqual(["t1"]));
+
+		await act(() => staleRestore(["m1"]));
+
+		expect(mockRestore).toHaveBeenCalledWith("personal", "2026-01-29", "m1");
+		expect(result.current.entries.map((e) => e.id)).toEqual(["t1"]);
+		expect(result.current.isLoading).toBe(false);
+	});
+
+	it("clears selection when the project changes", async () => {
+		const { GetActiveEntries } = await import(
+			"../../../bindings/yanta/internal/journal/wailsservice"
+		);
+		(GetActiveEntries as ReturnType<typeof vi.fn>).mockResolvedValue(mockEntries);
+
+		const { result, rerender } = renderHook(
+			({ alias }) => useJournal({ projectAlias: alias, date: "2026-01-30" }),
+			{ initialProps: { alias: "a" } },
+		);
+		await waitFor(() => expect(result.current.entries).toHaveLength(2));
+
+		act(() => result.current.toggleSelection("abc123"));
+		expect(result.current.selectedIds.size).toBe(1);
+
+		rerender({ alias: "b" });
+
+		expect(result.current.selectedIds.size).toBe(0);
+	});
 });

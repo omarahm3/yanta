@@ -353,7 +353,6 @@ const DocumentListItem: React.FC<DocumentListItemProps> = React.memo(
 						className={itemClasses}
 						style={backgroundStyle}
 						role="listitem"
-						aria-selected={isSelected}
 						tabIndex={isHighlighted ? 0 : -1}
 						onFocus={() => onHighlightDocument?.(index)}
 						data-highlighted={isHighlighted}
