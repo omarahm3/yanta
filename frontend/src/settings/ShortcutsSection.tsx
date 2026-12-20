@@ -204,11 +204,12 @@ export const ShortcutsSection = React.forwardRef<HTMLDivElement, ShortcutsSectio
 										<div className="mb-3">
 											<div className="text-sm font-medium text-text">Quick Capture</div>
 											<div className="text-xs text-text-dim">
-												Click the input below and press your desired hotkey. It saves as soon as you press a
-												valid combination; press Esc to cancel.
+												Click the input below or press Enter on it, then press your desired hotkey. It saves as
+												soon as you press a valid combination; press Esc to cancel.
 											</div>
 										</div>
 										<HotkeyEditor
+											label="Quick Capture"
 											value={hotkeyConfig.quickCaptureHotkey}
 											enabled={hotkeyConfig.quickCaptureEnabled}
 											onValueChange={handleHotkeyChange}
@@ -362,6 +363,7 @@ export const ShortcutsSection = React.forwardRef<HTMLDivElement, ShortcutsSectio
 																	<div className="flex items-center gap-2">
 																		{onShortcutOverride ? (
 																			<HotkeyInput
+																				label={shortcut.action}
 																				value={currentKey}
 																				onChange={(key) => onShortcutOverride(shortcut.id, key)}
 																				placeholder="Click and press keys..."
