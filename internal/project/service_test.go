@@ -153,19 +153,6 @@ func TestService_Restore(t *testing.T) {
 	assert.True(t, found, "Restored project not found in active list")
 }
 
-func TestService_Delete_NoDocuments(t *testing.T) {
-	service, cleanup := setupServiceTest(t, nil)
-	defer cleanup()
-
-	id, _ := service.Create(context.Background(), "To Hard Delete", "hard", "", "")
-
-	err := service.Delete(context.Background(), id)
-	require.NoError(t, err, "Delete() failed")
-
-	_, err = service.Get(context.Background(), id)
-	assert.Error(t, err, "Expected error getting hard deleted project")
-}
-
 func TestService_ListActive(t *testing.T) {
 	service, cleanup := setupServiceTest(t, nil)
 	defer cleanup()
@@ -287,11 +274,4 @@ func TestService_ArchiveFlagPersistedInMetadata(t *testing.T) {
 	meta, err = service.vault.ReadProjectMetadata("@shelf")
 	require.NoError(t, err)
 	assert.False(t, meta.Archived, "Restore must clear the archived flag")
-
-	_, err = service.db.Exec(`INSERT INTO doc (path, project_alias, title, mtime_ns, size_bytes) VALUES ('projects/@shelf/doc-1.json', '@shelf', 'D', 0, 0)`)
-	require.NoError(t, err)
-	require.NoError(t, service.Delete(ctx, id))
-	meta, err = service.vault.ReadProjectMetadata("@shelf")
-	require.NoError(t, err)
-	assert.True(t, meta.Archived, "Delete's soft branch must persist archived:true")
 }

@@ -291,6 +291,8 @@ func (s *Service) Restore(ctx context.Context, id string) error {
 	}
 
 	s.cache.Invalidate(id)
+	s.cache.InvalidateDocumentCount(id)
+	s.cache.InvalidateLastDocumentDate(id)
 
 	s.emitEvent(events.ProjectRestored, map[string]any{"id": id})
 	s.emitEvent(events.ProjectChanged, events.ProjectChangedData{
@@ -299,72 +301,6 @@ func (s *Service) Restore(ctx context.Context, id string) error {
 	})
 
 	logger.WithField("id", id).Info("project restored")
-
-	return nil
-}
-
-// Delete removes a project. If the project has documents, it performs a soft delete
-// (documents are handled separately). If no documents exist, it performs a hard delete.
-func (s *Service) Delete(ctx context.Context, id string) error {
-	if strings.TrimSpace(id) == "" {
-		return errors.New("id is required")
-	}
-
-	var docCount int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM doc WHERE project_alias = (
-			SELECT alias FROM project WHERE id = ? AND deleted_at IS NULL
-		) AND deleted_at IS NULL`,
-		id).Scan(&docCount)
-	if err != nil {
-		logger.WithField("id", id).WithError(err).Error("failed to count documents")
-		return fmt.Errorf("counting documents: %w", err)
-	}
-
-	if docCount > 0 {
-		if err := s.setArchivedFlag(ctx, id, true); err != nil {
-			return err
-		}
-	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("beginning transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	if docCount > 0 {
-		if err := s.store.SoftDeleteTx(ctx, tx, id); err != nil {
-			logger.WithField("id", id).
-				WithError(err).
-				Error("failed to soft delete project with documents")
-			return fmt.Errorf("soft deleting project: %w", err)
-		}
-	} else {
-		if err := s.store.HardDeleteTx(ctx, tx, id); err != nil {
-			logger.WithField("id", id).WithError(err).Error("failed to hard delete project")
-			return fmt.Errorf("hard deleting project: %w", err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing transaction: %w", err)
-	}
-
-	s.cache.Invalidate(id)
-	s.cache.InvalidateDocumentCount(id)
-	s.cache.InvalidateLastDocumentDate(id)
-
-	s.emitEvent(events.ProjectDeleted, map[string]any{"id": id})
-	s.emitEvent(events.ProjectChanged, events.ProjectChangedData{
-		ID: id,
-		Op: "delete",
-	})
-
-	logger.WithFields(map[string]any{
-		"id":       id,
-		"docCount": docCount,
-	}).Info("project deleted")
 
 	return nil
 }

@@ -130,13 +130,16 @@ func (s *Store) addTagsToDocument(ctx context.Context, tx *sql.Tx, docPath strin
 
 	normalizedTags := normalizeTags(tagNames)
 
+	upsertTag := `
+		INSERT INTO tag (name)
+		VALUES (lower(?))
+		ON CONFLICT (name) DO UPDATE SET deleted_at = NULL
+		WHERE tag.deleted_at IS NOT NULL;
+	`
+
 	for _, tagName := range normalizedTags {
-		_, err := s.getByName(ctx, tx, tagName)
-		if err != nil {
-			_, err = s.create(ctx, tx, &Tag{Name: tagName})
-			if err != nil {
-				return fmt.Errorf("creating tag %s: %w", tagName, err)
-			}
+		if _, err := tx.ExecContext(ctx, upsertTag, tagName); err != nil {
+			return fmt.Errorf("creating tag %s: %w", tagName, err)
 		}
 	}
 
