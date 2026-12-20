@@ -1,8 +1,35 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { QuickEditor } from "../QuickEditor";
 
+const ACCESSIBILITY_PROJECTS = [
+	{ id: "1", alias: "work", name: "Work" },
+	{ id: "2", alias: "web", name: "Web" },
+];
+
+const StatefulQuickEditor = () => {
+	const [value, setValue] = useState("");
+	return <QuickEditor value={value} onChange={setValue} projects={ACCESSIBILITY_PROJECTS} />;
+};
+
 describe("QuickEditor", () => {
+	it("exposes the @project list as a listbox tied to the textbox", () => {
+		render(<StatefulQuickEditor />);
+
+		const textbox = screen.getByRole("textbox", { name: "Quick capture note" });
+		fireEvent.change(textbox, { target: { value: "@w" } });
+
+		const listbox = screen.getByRole("listbox");
+		const options = screen.getAllByRole("option");
+		expect(textbox).toHaveAttribute("aria-controls", listbox.id);
+		expect(textbox).toHaveAttribute("aria-activedescendant", options[0].id);
+
+		fireEvent.keyDown(textbox, { key: "ArrowDown" });
+
+		expect(textbox).toHaveAttribute("aria-activedescendant", options[1].id);
+	});
+
 	it("renders textarea with placeholder", () => {
 		render(<QuickEditor value="" onChange={vi.fn()} />);
 
