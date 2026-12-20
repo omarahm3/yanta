@@ -222,7 +222,20 @@ tasks:
         exit 1
       fi
 
-      echo "Debian package verified: $DEB_FILE"
+      if ! need=$(grep -oP 'libc6 \(>= \K[0-9.]+' build/linux/nfpm/nfpm.yaml); then
+        echo "ERROR: no libc6 (>= x.y) floor in build/linux/nfpm/nfpm.yaml" >&2
+        exit 1
+      fi
+      if ! have=$(objdump -T {{.BIN_DIR}}/{{.APP_NAME}} | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -Vu | tail -1); then
+        echo "ERROR: could not read GLIBC symbols from {{.BIN_DIR}}/{{.APP_NAME}}" >&2
+        exit 1
+      fi
+      if [ "$(printf '%s\n' "$need" "$have" | sort -V | tail -1)" != "$need" ]; then
+        echo "ERROR: binary needs GLIBC_$have > declared libc6 >= $need" >&2
+        exit 1
+      fi
+
+      echo "Debian package verified: $DEB_FILE (needs GLIBC_$have, declares libc6 >= $need)"
 
   # ============================================================================
   # Windows Release (Cross-platform: Windows native + Linux cross-compile)
