@@ -2,7 +2,7 @@ import { Events, Window } from "@wailsio/runtime";
 import { PenLine } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { QUICK_CAPTURE_SHORTCUTS } from "@/config/public";
+import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { DeleteEntry } from "../../bindings/yanta/internal/journal/wailsservice";
 import { ListActive } from "../../bindings/yanta/internal/project/service";
 import { ShowWindow } from "../../bindings/yanta/internal/system/service";
@@ -189,10 +189,11 @@ export const QuickCapture: React.FC = () => {
 		}
 	}, [content, showEscapeHint, clear, handleClose]);
 
+	const { shortcuts } = useMergedConfig();
 	const hotkeys: HotkeyConfig[] = useMemo(
 		() => [
 			{
-				...QUICK_CAPTURE_SHORTCUTS.save,
+				...shortcuts.quickCapture.save,
 				handler: (event: KeyboardEvent) => {
 					event.preventDefault();
 					if (event.repeat) return;
@@ -202,7 +203,7 @@ export const QuickCapture: React.FC = () => {
 				capture: true,
 			},
 			{
-				...QUICK_CAPTURE_SHORTCUTS.saveAndStay,
+				...shortcuts.quickCapture.saveAndStay,
 				handler: (event: KeyboardEvent) => {
 					event.preventDefault();
 					if (event.repeat) return;
@@ -212,7 +213,7 @@ export const QuickCapture: React.FC = () => {
 				capture: true,
 			},
 			{
-				...QUICK_CAPTURE_SHORTCUTS.cancel,
+				...shortcuts.quickCapture.cancel,
 				handler: (event: KeyboardEvent) => {
 					if (isAutocompleteOpenRef.current) return false;
 					event.preventDefault();
@@ -222,7 +223,7 @@ export const QuickCapture: React.FC = () => {
 				capture: true,
 			},
 		],
-		[handleSave, handleCancel],
+		[shortcuts.quickCapture, handleSave, handleCancel],
 	);
 
 	useHotkeys(hotkeys);

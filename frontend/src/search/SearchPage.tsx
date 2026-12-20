@@ -7,6 +7,7 @@ import { Query } from "../../bindings/yanta/internal/search/service";
 import type * as tagModels from "../../bindings/yanta/internal/tag/models";
 import { ListActive as ListActiveTags } from "../../bindings/yanta/internal/tag/service";
 import { useHelp } from "../help";
+import { useHotkeys } from "../hotkeys";
 import { useProjectContext } from "../project";
 import { SEARCH_OPERATORS } from "../search-index/queryParser";
 import { useNotification, useSidebarSections } from "../shared/hooks";
@@ -14,6 +15,7 @@ import { useLifoEscape } from "../shared/hooks/useLifoEscape";
 import type { NavigationState, PageName } from "../shared/types";
 import { Button, EmptyState, Input } from "../shared/ui";
 import { BackendLogger } from "../shared/utils/backendLogger";
+import { renderSnippet } from "./renderSnippet";
 import { SearchResultsSkeleton } from "./SearchResultsSkeleton";
 
 const QUERY_CHIPS = [
@@ -57,7 +59,7 @@ const SearchComponent: React.FC<SearchProps> = ({ onNavigate, onRegisterToggleSi
 	const [searchError, setSearchError] = useState<string | null>(null);
 	const [queryTime, setQueryTime] = useState<number>(0);
 
-	const { timeouts } = useMergedConfig();
+	const { timeouts, shortcuts } = useMergedConfig();
 	const { error: notifyError } = useNotification();
 	const { currentProject, projects, setCurrentProject } = useProjectContext();
 	const { setPageContext } = useHelp();
@@ -263,61 +265,60 @@ const SearchComponent: React.FC<SearchProps> = ({ onNavigate, onRegisterToggleSi
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			const focused = document.activeElement as HTMLElement | null;
-			const isSearchInputFocused = focused === (searchInputRef.current as unknown as HTMLElement);
-
-			if (e.key === "Tab" && isSearchInputFocused && !e.shiftKey) {
-				e.preventDefault();
-				e.stopPropagation();
-
-				if (groupedResults.length > 0) {
-					const firstResult = document.querySelector('[data-result-item="true"]') as HTMLElement;
-					if (firstResult) {
-						firstResult.focus();
-						setSelectedIndex(0);
-					}
-				} else {
-					searchInputRef.current?.blur();
-				}
+			if (
+				e.key !== "Tab" ||
+				e.shiftKey ||
+				groupedResults.length === 0 ||
+				document.activeElement !== searchInputRef.current
+			) {
 				return;
 			}
-
-			if (isSearchInputFocused) return;
-			if (focused?.tagName === "INPUT") return;
-
-			if (e.key === "j") {
-				e.preventDefault();
-				setSelectedIndex((prev) => {
-					const newIndex = Math.min(prev + 1, groupedResults.length - 1);
-					const resultElement = document.querySelectorAll('[data-result-item="true"]')[
-						newIndex
-					] as HTMLElement;
-					resultElement?.focus();
-					return newIndex;
-				});
-			} else if (e.key === "k") {
-				e.preventDefault();
-				setSelectedIndex((prev) => {
-					const newIndex = Math.max(prev - 1, 0);
-					const resultElement = document.querySelectorAll('[data-result-item="true"]')[
-						newIndex
-					] as HTMLElement;
-					resultElement?.focus();
-					return newIndex;
-				});
-			} else if (e.key === "/") {
-				e.preventDefault();
-				searchInputRef.current?.focus();
-				searchInputRef.current?.select();
-			} else if (e.key === "Enter" && focused && focused.dataset.resultItem === "true") {
-				e.preventDefault();
-				openResult(selectedIndex);
-			}
+			e.preventDefault();
+			e.stopPropagation();
+			document.querySelector<HTMLElement>('[data-result-item="true"]')?.focus();
+			setSelectedIndex(0);
 		};
 
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [groupedResults.length, openResult, selectedIndex]);
+	}, [groupedResults.length]);
+
+	const searchHotkeys = useMemo(() => {
+		const focusResultAt = (index: number) => {
+			document.querySelectorAll<HTMLElement>('[data-result-item="true"]')[index]?.focus();
+		};
+		return [
+			{
+				...shortcuts.search.navigateDown,
+				handler: () => {
+					setSelectedIndex((prev) => {
+						const newIndex = Math.min(prev + 1, groupedResults.length - 1);
+						focusResultAt(newIndex);
+						return newIndex;
+					});
+				},
+			},
+			{
+				...shortcuts.search.navigateUp,
+				handler: () => {
+					setSelectedIndex((prev) => {
+						const newIndex = Math.max(prev - 1, 0);
+						focusResultAt(newIndex);
+						return newIndex;
+					});
+				},
+			},
+			{
+				...shortcuts.search.focusInput,
+				handler: () => {
+					searchInputRef.current?.focus();
+					searchInputRef.current?.select();
+				},
+			},
+		];
+	}, [groupedResults.length, shortcuts.search]);
+
+	useHotkeys(searchHotkeys);
 
 	useLifoEscape({
 		when: true,
@@ -343,15 +344,6 @@ const SearchComponent: React.FC<SearchProps> = ({ onNavigate, onRegisterToggleSi
 		onNavigate,
 		onOpenDocument: (path) => onNavigate?.("document", { documentPath: path }),
 	});
-
-	const renderSnippet = (snippet: string) => {
-		// Snippets are meant to contain only <mark> highlight tags. Normalize any
-		// <mark …> to a bare <mark> (dropping attributes like onclick), then strip
-		// every other tag so document content can't inject arbitrary HTML/scripts.
-		const safe = snippet.replace(/<mark\b[^>]*>/gi, "<mark>").replace(/<(?!\/?mark\b)[^>]*>/gi, "");
-		// biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized to <mark>-only above
-		return <div className="leading-snug text-text" dangerouslySetInnerHTML={{ __html: safe }} />;
-	};
 
 	return (
 		<Layout

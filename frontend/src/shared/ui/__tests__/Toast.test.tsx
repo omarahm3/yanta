@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider, useToast } from "../Toast";
 
 const TestConsumer = ({ onMount }: { onMount: (toast: ReturnType<typeof useToast>) => void }) => {
@@ -114,5 +114,42 @@ describe("Toast", () => {
 		for (const viewport of viewports) {
 			expect(viewport.textContent).not.toContain("Error message");
 		}
+	});
+});
+
+describe("Toast action duration", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("keeps action toasts for 10s and plain toasts for 4s", () => {
+		vi.useFakeTimers();
+		let toastApi: ReturnType<typeof useToast> | null = null;
+		render(
+			<ToastProvider>
+				<TestConsumer onMount={(t) => (toastApi = t)} />
+			</ToastProvider>,
+		);
+
+		act(() => {
+			toastApi?.success("Archived", { action: { label: "Undo", onClick: vi.fn() } });
+			toastApi?.success("Saved");
+		});
+
+		act(() => {
+			vi.advanceTimersByTime(4001);
+		});
+		expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+		expect(screen.getByText("Undo")).toBeInTheDocument();
+
+		act(() => {
+			vi.advanceTimersByTime(1000);
+		});
+		expect(screen.getByText("Undo")).toBeInTheDocument();
+
+		act(() => {
+			vi.advanceTimersByTime(5000);
+		});
+		expect(screen.queryByText("Undo")).not.toBeInTheDocument();
 	});
 });

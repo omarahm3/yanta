@@ -192,7 +192,7 @@ describe("Search hotkeys", () => {
 		const results = container.querySelectorAll('[data-result-item="true"]');
 		(results[0] as HTMLElement).focus();
 
-		fireEvent.keyDown(document, { key: "Enter" });
+		fireEvent.keyDown(results[0], { key: "Enter" });
 		expect(onNavigate).toHaveBeenCalledWith("document", {
 			documentPath: "alpha/doc1",
 		});

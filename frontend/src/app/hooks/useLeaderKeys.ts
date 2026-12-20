@@ -1,18 +1,17 @@
 import { useEffect } from "react";
+import { LEADER_SHORTCUTS } from "@/config/shortcuts";
 import { useDialogStore } from "../../shared/stores/dialog.store";
 import type { NavigationState, PageName } from "../../shared/types";
 
 const LEADER = "g";
 const SEQUENCE_TIMEOUT_MS = 900;
 
-/** Vim-style destinations reachable via the `g` leader prefix. */
-const DESTINATIONS: Record<string, PageName> = {
-	d: "dashboard",
-	j: "journal",
-	s: "search",
-	p: "projects",
-	",": "settings",
-};
+const DESTINATIONS = new Map<string, PageName>(
+	(Object.keys(LEADER_SHORTCUTS) as (keyof typeof LEADER_SHORTCUTS)[]).map((page) => [
+		LEADER_SHORTCUTS[page].key.split(" ")[1],
+		page,
+	]),
+);
 
 function isEditableTarget(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
@@ -74,7 +73,7 @@ export function useLeaderKeys({ onNavigate, enabled = true }: UseLeaderKeysOptio
 			}
 
 			// A leader sequence is in progress — resolve the second key.
-			const page = DESTINATIONS[event.key.toLowerCase()];
+			const page = DESTINATIONS.get(event.key.toLowerCase());
 			disarm();
 			if (page) {
 				event.preventDefault();

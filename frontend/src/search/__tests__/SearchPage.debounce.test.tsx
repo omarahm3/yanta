@@ -9,8 +9,16 @@ const { mockTimeouts, mockQuery, mockListActiveTags, mockNotify } = vi.hoisted((
 	mockNotify: { error: vi.fn() },
 }));
 
-vi.mock("@/config/usePreferencesOverrides", () => ({
-	useMergedConfig: () => ({ timeouts: mockTimeouts }),
+vi.mock("@/config/usePreferencesOverrides", async () => {
+	const { SEARCH_SHORTCUTS } =
+		await vi.importActual<typeof import("@/config/shortcuts")>("@/config/shortcuts");
+	return {
+		useMergedConfig: () => ({ timeouts: mockTimeouts, shortcuts: { search: SEARCH_SHORTCUTS } }),
+	};
+});
+
+vi.mock("../../hotkeys", () => ({
+	useHotkeys: vi.fn(),
 }));
 
 vi.mock("../../../bindings/yanta/internal/search/service", () => ({
@@ -86,5 +94,20 @@ describe("Search debounce config", () => {
 
 		expect(mockQuery).toHaveBeenCalledTimes(1);
 		vi.useRealTimers();
+	});
+});
+
+describe("Search page Tab handling", () => {
+	it("lets Tab through natively when there are no results", () => {
+		mockQuery.mockResolvedValue([]);
+		const { container } = render(<Search onNavigate={vi.fn()} />);
+		const input = container.querySelector("input");
+		if (!input) throw new Error("search input not rendered");
+		input.focus();
+
+		const notPrevented = fireEvent.keyDown(input, { key: "Tab" });
+
+		expect(notPrevented).toBe(true);
+		expect(document.activeElement).toBe(input);
 	});
 });
