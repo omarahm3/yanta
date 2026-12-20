@@ -5,7 +5,7 @@ const { mockGetDocument } = vi.hoisted(() => ({ mockGetDocument: vi.fn() }));
 
 vi.mock("../../services/DocumentService", () => ({ getDocument: mockGetDocument }));
 
-const STORAGE_KEY = "yanta_recent_documents";
+const STORAGE_KEY = "yanta_recent_documents:test";
 
 describe("recentDocuments store validation", () => {
 	beforeEach(() => {

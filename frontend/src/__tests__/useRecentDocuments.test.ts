@@ -17,7 +17,7 @@ vi.mock("../shared/services/DocumentService", () => ({
 	),
 }));
 
-const STORAGE_KEY = "yanta_recent_documents";
+const STORAGE_KEY = "yanta_recent_documents:test";
 
 describe("useRecentDocuments", () => {
 	beforeEach(() => {
@@ -507,5 +507,25 @@ describe("useRecentDocuments", () => {
 			expect(result.current.recentDocuments).toEqual(existingDocs);
 			vi.useFakeTimers();
 		});
+	});
+});
+
+describe("profile isolation", () => {
+	afterEach(() => {
+		window.__YANTA_PROFILE__ = "test";
+		localStorage.clear();
+	});
+
+	it("namespaces persisted recents by YANTA_HOME profile", async () => {
+		localStorage.clear();
+		window.__YANTA_PROFILE__ = "a";
+		vi.resetModules();
+		const { useRecentDocumentsStore: store } = await import("../shared/stores/recentDocuments.store");
+		store.getState().addRecentDocument({ path: "/doc1", title: "Doc 1", projectAlias: "proj1" });
+		window.__YANTA_PROFILE__ = "b";
+
+		expect(localStorage.getItem("yanta_recent_documents:a")).toContain("/doc1");
+		expect(localStorage.getItem("yanta_recent_documents:b")).toBeNull();
+		expect(localStorage.getItem("yanta_recent_documents")).toBeNull();
 	});
 });

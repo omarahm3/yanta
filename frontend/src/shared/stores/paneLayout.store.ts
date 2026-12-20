@@ -7,9 +7,10 @@ import type { PaneLayoutState } from "../../pane/types";
 import { createDefaultPaneLayout } from "../../pane/types";
 import { restoreLayout } from "../../pane/utils/paneLayoutUtils";
 import { BackendLogger } from "../utils/backendLogger";
+import { vaultStorageKey } from "../utils/vaultStorageKey";
 
 const OLD_STORAGE_KEY = "yanta_pane_layout";
-const STORAGE_KEY = "yanta_pane_layouts";
+const STORAGE_KEY = vaultStorageKey("yanta_pane_layouts");
 const PERSISTENCE_VERSION = 1;
 const MAX_PERSISTED_LAYOUTS = 100;
 

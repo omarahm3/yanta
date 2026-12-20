@@ -2,9 +2,10 @@ import { useCallback, useRef, useState } from "react";
 import { AppendEntryRequest } from "../../bindings/yanta/internal/journal/models";
 import { AppendEntry } from "../../bindings/yanta/internal/journal/wailsservice";
 import { BackendLogger } from "../shared/utils/backendLogger";
+import { vaultStorageKey } from "../shared/utils/vaultStorageKey";
 import { parseContent, parseProject, parseTags } from "./parser";
 
-const LAST_PROJECT_KEY = "yanta:lastProject";
+const LAST_PROJECT_KEY = vaultStorageKey("yanta:lastProject");
 
 export interface SavedEntryInfo {
 	id: string;

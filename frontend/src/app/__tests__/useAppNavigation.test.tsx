@@ -39,7 +39,7 @@ describe("useAppNavigation", () => {
 
 	it("rejects a persisted 'test' page outside DEV", () => {
 		vi.stubEnv("DEV", false);
-		localStorage.setItem("yanta:lastNavigation", JSON.stringify({ page: "test" }));
+		localStorage.setItem("yanta:lastNavigation:test", JSON.stringify({ page: "test" }));
 		const { result } = renderHook(() => useAppNavigation());
 		expect(result.current.currentPage).toBe("dashboard");
 	});

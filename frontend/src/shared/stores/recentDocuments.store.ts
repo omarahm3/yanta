@@ -5,8 +5,9 @@ import type { PersistStorage } from "zustand/middleware";
 import { persist } from "zustand/middleware";
 import { getDocument } from "../services/DocumentService";
 import { BackendLogger } from "../utils/backendLogger";
+import { vaultStorageKey } from "../utils/vaultStorageKey";
 
-const STORAGE_KEY = "yanta_recent_documents";
+const STORAGE_KEY = vaultStorageKey("yanta_recent_documents");
 const MAX_RECENT_DOCUMENTS = 10;
 
 export interface RecentDocument {

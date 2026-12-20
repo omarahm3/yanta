@@ -38,7 +38,7 @@ describe("useAppNavigation open in split", () => {
 		expect(getLeafPaths(layout.root)).toEqual(["a", "b"]);
 		expect(activeLeafPath(layout.root, activePaneId)).toBe("b");
 		expect(result.current.nav.navigationState).toEqual({ documentPath: "b" });
-		expect(localStorage.getItem("yanta:lastNavigation")).not.toContain("openInSplit");
+		expect(localStorage.getItem("yanta:lastNavigation:test")).not.toContain("openInSplit");
 		expect(window.location.search).not.toContain("openInSplit");
 	});
 
