@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"yanta/internal/config"
+	"yanta/internal/db"
 	"yanta/internal/logger"
 	"yanta/internal/paths"
 )
@@ -39,12 +41,24 @@ func setupTestDataDir(t *testing.T) string {
 	err = os.WriteFile(testFile, []byte("test content"), 0644)
 	require.NoError(t, err)
 
-	// Create database file
-	dbPath := filepath.Join(dataDir, "yanta.db")
-	err = os.WriteFile(dbPath, []byte("fake db content"), 0644)
+	database, err := db.OpenDB(filepath.Join(dataDir, "yanta.db"))
 	require.NoError(t, err)
+	require.NoError(t, db.RunMigrations(database))
+	t.Cleanup(func() { db.CloseDB(database) })
 
 	return dataDir
+}
+
+func assertDatabaseIntact(t *testing.T, path string) {
+	t.Helper()
+
+	conn, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	var result string
+	require.NoError(t, conn.QueryRow("PRAGMA integrity_check").Scan(&result))
+	assert.Equal(t, "ok", result)
 }
 
 func TestCreateBackup_Success(t *testing.T) {
@@ -82,10 +96,7 @@ func TestCreateBackup_Success(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "test content", string(content))
 
-			// Verify database was copied
-			dbContent, err := os.ReadFile(filepath.Join(backupPath, "yanta.db"))
-			require.NoError(t, err)
-			assert.Equal(t, "fake db content", string(dbContent))
+			assertDatabaseIntact(t, filepath.Join(backupPath, "yanta.db"))
 		}
 	})
 }
@@ -264,20 +275,16 @@ func TestRestoreBackup_Success(t *testing.T) {
 		err := os.WriteFile(testFile, []byte("modified content"), 0644)
 		require.NoError(t, err)
 
-		// Restore backup
 		err = service.RestoreBackup(dataDir, backupPath)
 		require.NoError(t, err)
+		require.NoError(t, ApplyPendingRestore())
 
 		// Verify original content is restored
 		content, err := os.ReadFile(testFile)
 		require.NoError(t, err)
 		assert.Equal(t, "test content", string(content))
 
-		// Verify database is restored
-		dbPath := paths.GetDatabasePath()
-		dbContent, err := os.ReadFile(dbPath)
-		require.NoError(t, err)
-		assert.Equal(t, "fake db content", string(dbContent))
+		assertDatabaseIntact(t, paths.GetDatabasePath())
 	})
 }
 
@@ -309,7 +316,7 @@ func TestRestoreBackup_ValidationErrors(t *testing.T) {
 		{
 			name: "non-existent backup path",
 			setup: func(t *testing.T) (string, string) {
-				return setupTestDataDir(t), "/nonexistent/backup"
+				return setupTestDataDir(t), filepath.Join(paths.GetBackupsPath(), "2024-01-01_10-00-00")
 			},
 			wantErr: "backup does not exist",
 		},
@@ -317,8 +324,8 @@ func TestRestoreBackup_ValidationErrors(t *testing.T) {
 			name: "backup path is a file",
 			setup: func(t *testing.T) (string, string) {
 				dataDir := setupTestDataDir(t)
-				tempDir := t.TempDir()
-				filePath := filepath.Join(tempDir, "notadir")
+				require.NoError(t, os.MkdirAll(paths.GetBackupsPath(), 0755))
+				filePath := filepath.Join(paths.GetBackupsPath(), "2024-01-01_10-00-00")
 				err := os.WriteFile(filePath, []byte("test"), 0644)
 				require.NoError(t, err)
 				return dataDir, filePath
@@ -329,8 +336,8 @@ func TestRestoreBackup_ValidationErrors(t *testing.T) {
 			name: "backup missing vault directory",
 			setup: func(t *testing.T) (string, string) {
 				dataDir := setupTestDataDir(t)
-				backupDir := t.TempDir()
-				// Create only database file
+				backupDir := filepath.Join(paths.GetBackupsPath(), "2024-01-01_10-00-00")
+				require.NoError(t, os.MkdirAll(backupDir, 0755))
 				dbPath := filepath.Join(backupDir, "yanta.db")
 				err := os.WriteFile(dbPath, []byte("test"), 0644)
 				require.NoError(t, err)
@@ -342,8 +349,7 @@ func TestRestoreBackup_ValidationErrors(t *testing.T) {
 			name: "backup missing database file",
 			setup: func(t *testing.T) (string, string) {
 				dataDir := setupTestDataDir(t)
-				backupDir := t.TempDir()
-				// Create only vault directory
+				backupDir := filepath.Join(paths.GetBackupsPath(), "2024-01-01_10-00-00")
 				vaultPath := filepath.Join(backupDir, "vault")
 				err := os.MkdirAll(vaultPath, 0755)
 				require.NoError(t, err)
@@ -406,14 +412,16 @@ func TestDeleteBackup(t *testing.T) {
 	})
 
 	t.Run("non-existent backup", func(t *testing.T) {
-		err := service.DeleteBackup("/nonexistent/backup")
+		setupTestDataDir(t)
+		err := service.DeleteBackup(filepath.Join(paths.GetBackupsPath(), "2024-01-01_10-00-00"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "backup does not exist")
 	})
 
 	t.Run("backup path is not a directory", func(t *testing.T) {
-		tempDir := t.TempDir()
-		filePath := filepath.Join(tempDir, "notadir")
+		setupTestDataDir(t)
+		require.NoError(t, os.MkdirAll(paths.GetBackupsPath(), 0755))
+		filePath := filepath.Join(paths.GetBackupsPath(), "2024-01-01_10-00-00")
 		err := os.WriteFile(filePath, []byte("test"), 0644)
 		require.NoError(t, err)
 
@@ -507,6 +515,20 @@ func TestPruneOldBackups(t *testing.T) {
 		assert.Len(t, backups, 2)
 	})
 
+	t.Run("zero keeps all", func(t *testing.T) {
+		dataDir := setupTestDataDir(t)
+
+		for _, ts := range []string{"2024-01-01_10-00-00", "2024-01-02_10-00-00", "2024-01-03_10-00-00"} {
+			require.NoError(t, os.MkdirAll(filepath.Join(paths.GetBackupsPath(), ts), 0755))
+		}
+
+		require.NoError(t, service.PruneOldBackups(dataDir, 0))
+
+		backups, err := service.ListBackups(dataDir)
+		require.NoError(t, err)
+		assert.Len(t, backups, 3)
+	})
+
 	t.Run("invalid maxBackups value", func(t *testing.T) {
 		dataDir := setupTestDataDir(t)
 
@@ -514,7 +536,6 @@ func TestPruneOldBackups(t *testing.T) {
 			name       string
 			maxBackups int
 		}{
-			{"zero", 0},
 			{"negative", -1},
 			{"large negative", -100},
 		}
@@ -523,7 +544,7 @@ func TestPruneOldBackups(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				err := service.PruneOldBackups(dataDir, tt.maxBackups)
 				require.Error(t, err)
-				assert.Contains(t, err.Error(), "maxBackups must be greater than 0")
+				assert.Contains(t, err.Error(), "maxBackups must not be negative")
 			})
 		}
 	})
@@ -740,8 +761,9 @@ func TestBackupWithDataDirectoryChange(t *testing.T) {
 	require.NoError(t, err)
 	err = os.WriteFile(filepath.Join(vaultPath1, "file1.txt"), []byte("data1"), 0644)
 	require.NoError(t, err)
-	err = os.WriteFile(filepath.Join(dataDir1, "yanta.db"), []byte("db1"), 0644)
+	database, err := db.OpenDB(filepath.Join(dataDir1, "yanta.db"))
 	require.NoError(t, err)
+	t.Cleanup(func() { db.CloseDB(database) })
 
 	// Create backup
 	err = service.CreateBackup(dataDir1)
@@ -754,4 +776,146 @@ func TestBackupWithDataDirectoryChange(t *testing.T) {
 
 	// Verify backup location is within the data directory
 	assert.Contains(t, backups[0].Path, config.GetDataDirectory())
+}
+
+func TestRestoreBackup_RejectsPathOutsideBackupsDir(t *testing.T) {
+	service := NewService()
+	dataDir := setupTestDataDir(t)
+
+	attackerDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(attackerDir, "vault"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(attackerDir, "vault", "evil.json"), []byte("{}"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(attackerDir, "yanta.db"), nil, 0644))
+
+	err := service.RestoreBackup(dataDir, attackerDir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "outside backups directory")
+
+	content, err := os.ReadFile(filepath.Join(dataDir, "vault", "test-file.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "test content", string(content))
+
+	notABackup := filepath.Join(paths.GetBackupsPath(), "not-a-backup")
+	require.NoError(t, os.MkdirAll(filepath.Join(notABackup, "vault"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(notABackup, "yanta.db"), nil, 0644))
+
+	err = service.RestoreBackup(dataDir, notABackup)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid backup name")
+}
+
+func TestCreateBackup_LiveWALDatabase(t *testing.T) {
+	service := NewService()
+	dataDir := setupTestDataDir(t)
+
+	live, err := db.OpenDB(paths.GetDatabasePath())
+	require.NoError(t, err)
+	t.Cleanup(func() { db.CloseDB(live) })
+
+	_, err = live.Exec(`INSERT INTO project (id, alias, name) VALUES ('p1', '@wal-only', 'WAL Only')`)
+	require.NoError(t, err)
+
+	require.NoError(t, service.CreateBackup(dataDir))
+
+	backups, err := service.ListBackups(dataDir)
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	backupDB := filepath.Join(backups[0].Path, "yanta.db")
+
+	conn, err := sql.Open("sqlite", backupDB)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	var count int
+	require.NoError(t, conn.QueryRow(`SELECT count(*) FROM project WHERE alias = ?`, "@wal-only").Scan(&count))
+	assert.Equal(t, 1, count)
+	assertDatabaseIntact(t, backupDB)
+}
+
+func TestListBackupDirs_NoSizeWalk(t *testing.T) {
+	service := NewService()
+	dataDir := setupTestDataDir(t)
+
+	for _, ts := range []string{"2024-01-01_10-00-00", "2024-01-02_10-00-00"} {
+		dir := filepath.Join(paths.GetBackupsPath(), ts)
+		require.NoError(t, os.MkdirAll(dir, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "test.txt"), []byte("test"), 0644))
+	}
+
+	dirs, err := listBackupDirs()
+	require.NoError(t, err)
+	require.Len(t, dirs, 2)
+	assert.Equal(t, "2024-01-02_10-00-00", filepath.Base(dirs[0].Path))
+	assert.Equal(t, "2024-01-01_10-00-00", filepath.Base(dirs[1].Path))
+	for _, d := range dirs {
+		assert.Zero(t, d.Size)
+	}
+
+	backups, err := service.ListBackups(dataDir)
+	require.NoError(t, err)
+	require.Len(t, backups, 2)
+	for i, b := range backups {
+		assert.Equal(t, dirs[i].Path, b.Path)
+		assert.Greater(t, b.Size, int64(0))
+	}
+}
+
+func TestRestoreBackup_StagesUntilApply(t *testing.T) {
+	service := NewService()
+	dataDir := setupTestDataDir(t)
+
+	require.NoError(t, service.CreateBackup(dataDir))
+	backups, err := service.ListBackups(dataDir)
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+
+	testFile := filepath.Join(paths.GetVaultPath(), "test-file.txt")
+	require.NoError(t, os.WriteFile(testFile, []byte("edited"), 0644))
+
+	require.NoError(t, service.RestoreBackup(dataDir, backups[0].Path))
+
+	content, err := os.ReadFile(testFile)
+	require.NoError(t, err)
+	assert.Equal(t, "edited", string(content))
+	assert.DirExists(t, filepath.Join(paths.GetRestoreStagingPath(), "vault"))
+	assert.NoDirExists(t, paths.GetRestoreStagingPath()+".partial")
+
+	afterRestore, err := service.ListBackups(dataDir)
+	require.NoError(t, err)
+	assert.Len(t, afterRestore, 2)
+
+	dbPath := paths.GetDatabasePath()
+	require.NoError(t, os.WriteFile(dbPath+"-wal", []byte("stale wal"), 0644))
+	require.NoError(t, os.WriteFile(dbPath+"-shm", []byte("stale shm"), 0644))
+
+	require.NoError(t, ApplyPendingRestore())
+
+	content, err = os.ReadFile(testFile)
+	require.NoError(t, err)
+	assert.Equal(t, "test content", string(content))
+	assert.NoFileExists(t, dbPath+"-wal")
+	assert.NoFileExists(t, dbPath+"-shm")
+	assert.NoDirExists(t, paths.GetRestoreStagingPath())
+	assert.NoDirExists(t, paths.GetVaultPath()+".pre-restore")
+	assertDatabaseIntact(t, dbPath)
+
+	require.NoError(t, ApplyPendingRestore())
+}
+
+func TestApplyPendingRestore_ResumesAfterVaultMovedAside(t *testing.T) {
+	setupTestDataDir(t)
+
+	staging := paths.GetRestoreStagingPath()
+	require.NoError(t, os.MkdirAll(filepath.Join(staging, "vault"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(staging, "vault", "restored.txt"), []byte("restored"), 0644))
+
+	vaultPath := paths.GetVaultPath()
+	require.NoError(t, os.Rename(vaultPath, vaultPath+".pre-restore"))
+
+	require.NoError(t, ApplyPendingRestore())
+
+	content, err := os.ReadFile(filepath.Join(vaultPath, "restored.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "restored", string(content))
+	assert.NoDirExists(t, staging)
 }

@@ -28,3 +28,9 @@ func GetConfigPath() string {
 func GetBackupsPath() string {
 	return filepath.Join(config.GetDataDirectory(), ".backups")
 }
+
+// GetRestoreStagingPath returns where a restore is staged until the next
+// launch applies it. It sits outside the synced paths so it is never committed.
+func GetRestoreStagingPath() string {
+	return filepath.Join(config.GetDataDirectory(), ".restore-staging")
+}

@@ -466,19 +466,19 @@ func (s *Service) MigrateToGitDirectory(ctx context.Context, targetPath string, 
 			// process; restart so the app comes back up healthy (at the
 			// original data directory, which rollback restored).
 			logger.Error("migration failed after database close; restarting app to recover a working state")
-			s.scheduleRestartAfterMigration()
+			s.ScheduleRestart()
 		}
 		return err
 	}
 
 	logger.Info("migration completed successfully - app will exit")
-	s.scheduleRestartAfterMigration()
+	s.ScheduleRestart()
 	return nil
 }
 
-// scheduleRestartAfterMigration shuts the app down shortly after a migration so
-// it restarts with a fresh database handle at the (possibly new) data directory.
-func (s *Service) scheduleRestartAfterMigration() {
+// ScheduleRestart shuts the app down shortly after a migration or a staged
+// backup restore so the next launch starts with a fresh database handle.
+func (s *Service) ScheduleRestart() {
 	go func() {
 		time.Sleep(2 * time.Second)
 
@@ -487,7 +487,7 @@ func (s *Service) scheduleRestartAfterMigration() {
 			s.shutdownHandler()
 		}
 
-		logger.Info("forcing app exit after migration (ignoring background mode)")
+		logger.Info("forcing app exit for restart (ignoring background mode)")
 		os.Exit(0)
 	}()
 }

@@ -70,7 +70,7 @@ export function useBackupSettings(options: UseBackupSettingsOptions = {}) {
 		async (backupPath: string) => {
 			try {
 				await RestoreBackup(backupPath);
-				success("Backup restored successfully. Please restart the application.");
+				success("Backup staged. Yanta will close now; reopen it to apply the restore.");
 				onRestoreSuccess?.();
 			} catch (err) {
 				const errorMessage = String(err);

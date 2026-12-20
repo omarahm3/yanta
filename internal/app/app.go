@@ -86,6 +86,10 @@ func (t toastEmitter) EmitToast(kind, message string, durationMs int) {
 }
 
 func New(cfg Config) (*App, error) {
+	if err := backup.ApplyPendingRestore(); err != nil {
+		return nil, fmt.Errorf("applying pending backup restore: %w", err)
+	}
+
 	a := &App{
 		DBPath: cfg.DBPath,
 	}
@@ -187,6 +191,7 @@ func New(cfg Config) (*App, error) {
 	journalService.SetSyncNotifier(syncManager)
 	journalWailsService := journal.NewWailsService(journalService)
 	backupService := backup.NewService()
+	backupService.SetRestoreStagedHandler(systemService.ScheduleRestart)
 	exportService := export.NewService(export.ServiceConfig{
 		DocumentService: documentService,
 		Vault:           v,
