@@ -304,22 +304,17 @@ func TestWatcher_MultipleDocuments(t *testing.T) {
 	require.NoError(t, err)
 	defer watcher.Stop()
 
-	createProjectDir(t, v, "@project-1")
-	createProjectDir(t, v, "@project-2")
-	time.Sleep(200 * time.Millisecond)
-
 	doc1 := createDocumentInVault(t, v, "@project-1", "Document 1")
 	doc2 := createDocumentInVault(t, v, "@project-1", "Document 2")
 	doc3 := createDocumentInVault(t, v, "@project-2", "Document 3")
 
-	time.Sleep(1000 * time.Millisecond)
-
-	mockIdx.mu.Lock()
-	defer mockIdx.mu.Unlock()
-
-	assert.Contains(t, mockIdx.indexed, doc1, "doc1 should be indexed")
-	assert.Contains(t, mockIdx.indexed, doc2, "doc2 should be indexed")
-	assert.Contains(t, mockIdx.indexed, doc3, "doc3 should be indexed")
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		mockIdx.mu.Lock()
+		defer mockIdx.mu.Unlock()
+		assert.Contains(c, mockIdx.indexed, doc1, "doc1 should be indexed")
+		assert.Contains(c, mockIdx.indexed, doc2, "doc2 should be indexed")
+		assert.Contains(c, mockIdx.indexed, doc3, "doc3 should be indexed")
+	}, 5*time.Second, 50*time.Millisecond)
 }
 
 // documentContentHash computes the content hash of the document at relPath the

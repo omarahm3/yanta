@@ -50,7 +50,7 @@ Download from **[Releases](https://github.com/omarahm3/yanta/releases)**
 sudo pacman -U yanta-<version>-1-x86_64.pkg.tar.zst
 ```
 
-**Ubuntu/Debian:**
+**Ubuntu/Debian** (Ubuntu 24.04+ / Debian 13+; needs glibc 2.38, GTK 4.10 and webkitgtk-6.0):
 
 ```bash
 sudo dpkg -i yanta_<version>_amd64.deb
@@ -61,6 +61,7 @@ sudo dpkg -i yanta_<version>_amd64.deb
 ```bash
 curl -sSL https://raw.githubusercontent.com/omarahm3/yanta/master/install.sh | bash
 ```
+
 
 The script installs the latest stable release. To install a specific tag — a beta, or an older version — set `YANTA_VERSION`:
 

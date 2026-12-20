@@ -10,7 +10,8 @@
 # When the secrets are absent (forks, PR builds, local dev without a cert) the
 # script still produces an UNSIGNED .dmg and exits 0, printing a clear warning.
 # An unsigned dmg WILL trip Gatekeeper — only a signed+notarized build meets the
-# YANA-14 acceptance criteria.
+# YANA-14 acceptance criteria. With MACOS_REQUIRE_SIGNING_FOR_RELEASE=1 (set by
+# CI), missing secrets on a clean X.Y.Z version are a hard failure instead.
 #
 # Required environment for a signed+notarized build:
 #   MACOS_CERTIFICATE        base64-encoded Developer ID Application .p12
@@ -26,6 +27,8 @@
 #   APP_NAME      base name for the dmg             (default: yanta)
 #   ENTITLEMENTS  hardened-runtime entitlements     (default: build/darwin/entitlements.plist)
 #   YANTA_VERSION version string used in dmg name   (default: derived from git)
+#   MACOS_REQUIRE_SIGNING_FOR_RELEASE  1 = fail instead of building an unsigned
+#                 dmg when YANTA_VERSION is a clean X.Y.Z (optional v prefix)
 
 set -euo pipefail
 
@@ -87,6 +90,9 @@ build_dmg() {
 }
 
 if [ "$SIGN_ENABLED" -eq 0 ]; then
+  if [ "${MACOS_REQUIRE_SIGNING_FOR_RELEASE:-0}" = "1" ] && [[ "${YANTA_VERSION#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    die "signing secrets missing for release ${YANTA_VERSION}; refusing to publish an unsigned dmg"
+  fi
   warn "signing secrets not set — producing an UNSIGNED dmg."
   warn "an unsigned dmg trips Gatekeeper; provision the MACOS_* secrets for a release build."
   build_dmg

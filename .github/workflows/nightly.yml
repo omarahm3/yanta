@@ -58,9 +58,14 @@ jobs:
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
+  ci:
+    needs: guard
+    if: needs.guard.outputs.should_build == 'true'
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: Build nightly artifacts
-    needs: guard
+    needs: [guard, ci]
     if: needs.guard.outputs.should_build == 'true'
     # Mirrors release-test.yml's pre-release shape (0.0.0-<id>.<n>) so every
     # existing packaging/version path is exercised unchanged. Sorts below every

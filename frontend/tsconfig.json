@@ -23,7 +23,7 @@
     "types": ["vitest/globals", "@testing-library/jest-dom"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "vitest.setup.ts", "bindings"],
+  "include": ["src", "vitest.setup.ts", "vitest.wailsRuntime.ts", "bindings"],
   "exclude": ["src/__tests__", "**/*.test.ts", "**/*.test.tsx"],
   "references": [
     {

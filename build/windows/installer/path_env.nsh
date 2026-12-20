@@ -11,6 +11,9 @@
 ;   - Skips (with a visible message) rather than writing a truncated value if
 ;     the current PATH is close to NSIS's max string length, so a long PATH can
 ;     never be silently corrupted.
+;   - Skips (with a visible message) rather than rewriting PATH if it cannot be
+;     read at all (ReadRegStr fails on a value longer than NSIS_MAX_STRLEN), so
+;     an over-long PATH is never replaced by just the install directory.
 
 !ifndef PATH_ENV_NSH
 !define PATH_ENV_NSH
@@ -63,7 +66,12 @@ Function PathAddToPath
   Push $2
   Push $3
 
+  ClearErrors
   ReadRegStr $1 ${PATH_ENVIRON} "PATH"
+  ${If} ${Errors}
+    DetailPrint "Could not read the system PATH (longer than ${NSIS_MAX_STRLEN} chars or missing); add '$0' to PATH manually."
+    Goto add_done
+  ${EndIf}
 
   ; Already present? Wrap both sides in ";" so we match whole entries only.
   Push "$1;"
