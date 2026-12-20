@@ -45,6 +45,8 @@ export const QuickCapture: React.FC = () => {
 		useQuickCapture({
 			onEntrySaved: incrementJournalEntriesCreated,
 		});
+	const contentRef = useRef(content);
+	contentRef.current = content;
 	// Saved-and-closing state: when set, the success bar (Open / Undo) is shown
 	// in place of the editor actions while the window waits to auto-close.
 	const [savedEntry, setSavedEntry] = useState<SavedEntryInfo | null>(null);
@@ -160,7 +162,14 @@ export const QuickCapture: React.FC = () => {
 				// Show the success bar (Open / Undo) and auto-close after a beat.
 				setSavedEntry(result);
 				cancelPendingClose();
-				closeTimeoutRef.current = setTimeout(() => handleClose(), SAVE_CLOSE_DELAY_MS);
+				closeTimeoutRef.current = setTimeout(() => {
+					closeTimeoutRef.current = undefined;
+					if (contentRef.current.trim()) {
+						setSavedEntry(null);
+						return;
+					}
+					handleClose();
+				}, SAVE_CLOSE_DELAY_MS);
 			}
 		},
 		[save, handleClose, cancelPendingClose],
