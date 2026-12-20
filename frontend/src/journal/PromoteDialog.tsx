@@ -72,8 +72,9 @@ export const PromoteDialog: React.FC<PromoteDialogProps> = ({
 					</div>
 
 					<div className="space-y-2">
-						<Label>Target project</Label>
+						<Label htmlFor="promote-target-project">Target project</Label>
 						<Select
+							id="promote-target-project"
 							value={dialog.targetProject}
 							onChange={(value) => onChange({ targetProject: value })}
 							options={projectOptions}
