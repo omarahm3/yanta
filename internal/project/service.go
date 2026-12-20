@@ -234,9 +234,27 @@ func (s *Service) ListArchived(ctx context.Context) ([]*Project, error) {
 	return projects, nil
 }
 
+// setArchivedFlag persists a project's archive state in its .project.json, the
+// source of truth the indexer derives project.deleted_at from.
+func (s *Service) setArchivedFlag(ctx context.Context, id string, archived bool) error {
+	var alias string
+	if err := s.db.QueryRowContext(ctx, `SELECT alias FROM project WHERE id = ?`, id).Scan(&alias); err != nil {
+		return fmt.Errorf("looking up project alias: %w", err)
+	}
+	if err := s.vault.SetProjectArchived(alias, archived); err != nil {
+		return fmt.Errorf("writing project archive flag: %w", err)
+	}
+	s.notifySync(fmt.Sprintf("project %s metadata updated", alias))
+	return nil
+}
+
 func (s *Service) SoftDelete(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("id is required")
+	}
+
+	if err := s.setArchivedFlag(ctx, id, true); err != nil {
+		return err
 	}
 
 	if err := s.store.SoftDelete(ctx, id); err != nil {
@@ -261,6 +279,10 @@ func (s *Service) SoftDelete(ctx context.Context, id string) error {
 func (s *Service) Restore(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("id is required")
+	}
+
+	if err := s.setArchivedFlag(ctx, id, false); err != nil {
+		return err
 	}
 
 	if err := s.store.Restore(ctx, id); err != nil {
@@ -297,6 +319,12 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		logger.WithField("id", id).WithError(err).Error("failed to count documents")
 		return fmt.Errorf("counting documents: %w", err)
+	}
+
+	if docCount > 0 {
+		if err := s.setArchivedFlag(ctx, id, true); err != nil {
+			return err
+		}
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -28,6 +28,7 @@ export interface DocumentMeta {
 	aliases: string[];
 	created: string;
 	updated: string;
+	archived?: boolean;
 }
 
 export type DocumentKind = "document" | "canvas";
