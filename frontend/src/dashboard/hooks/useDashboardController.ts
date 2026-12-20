@@ -512,21 +512,14 @@ export function useDashboardController({
 
 	useEffect(() => {
 		const handleEsc = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				if (confirmDialog.isOpen) {
-					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-				} else if (
-					(selectedDocumentsRef.current?.size ?? 0) > 0 &&
-					useDialogStore.getState().openCount === 0
-				) {
-					// Modals handle their own Escape; never clear the selection behind them.
-					clearSelection();
-				}
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if ((selectedDocumentsRef.current?.size ?? 0) > 0 && useDialogStore.getState().openCount === 0) {
+				clearSelection();
 			}
 		};
 		window.addEventListener("keydown", handleEsc);
 		return () => window.removeEventListener("keydown", handleEsc);
-	}, [confirmDialog.isOpen, clearSelection]);
+	}, [clearSelection]);
 
 	const { handleCommandSubmit } = useDashboardCommandHandler({
 		documents,
