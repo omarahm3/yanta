@@ -11,6 +11,7 @@ import { BackendLogger } from "../utils/backendLogger";
 const OLD_STORAGE_KEY = "yanta_pane_layout";
 const STORAGE_KEY = "yanta_pane_layouts";
 const PERSISTENCE_VERSION = 1;
+const MAX_PERSISTED_LAYOUTS = 100;
 
 interface PersistedLayoutEntry {
 	root: PaneLayoutState["root"];
@@ -92,18 +93,17 @@ export const usePaneLayoutStore = create<PaneLayoutStateStore>()(
 		(set, get) => ({
 			layoutMap: getDefaultLayoutMap(),
 			saveLayoutForDocument: (docPath, state) => {
-				set((s) => ({
-					layoutMap: {
-						...s.layoutMap,
-						layouts: {
-							...s.layoutMap.layouts,
-							[docPath]: {
-								root: state.root,
-								activePaneId: state.activePaneId,
-							},
-						},
-					},
-				}));
+				set((s) => {
+					const { [docPath]: _, ...layouts } = s.layoutMap.layouts;
+					if (state.root.type === "split") {
+						layouts[docPath] = { root: state.root, activePaneId: state.activePaneId };
+					}
+					const keys = Object.keys(layouts);
+					for (const key of keys.slice(0, Math.max(0, keys.length - MAX_PERSISTED_LAYOUTS))) {
+						delete layouts[key];
+					}
+					return { layoutMap: { ...s.layoutMap, layouts } };
+				});
 			},
 			clearLayoutForDocument: (docPath) => {
 				set((s) => {
@@ -160,9 +160,6 @@ export function flushSaveLayout(state: PaneLayoutState): void {
 }
 
 export function usePanePersistence(state: PaneLayoutState): void {
-	// Subscribe to store so it stays mounted and persists
-	usePaneLayoutStore((s) => s.layoutMap);
-
 	const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const isInitialMount = useRef(true);
 
