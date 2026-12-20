@@ -686,3 +686,30 @@ func TestStore_CountDocumentTagsTx(t *testing.T) {
 	err = tx.Commit()
 	require.NoError(t, err)
 }
+
+func TestStore_AddTagsToDocument_RestoresSoftDeletedTag(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+	store := NewStore(db)
+	ctx := context.Background()
+
+	_, err := db.Exec(`INSERT OR IGNORE INTO project (id, alias, name) VALUES ('test-id', '@test-project', 'Test Project')`)
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO doc (path, project_alias, mtime_ns, size_bytes) VALUES (?, '@test-project', 1000000, 100)", "projects/@test/doc-1.json")
+	require.NoError(t, err)
+
+	_, err = store.Create(ctx, &Tag{Name: "foo"})
+	require.NoError(t, err)
+	require.NoError(t, store.SoftDelete(ctx, "foo"))
+
+	require.NoError(t, store.AddTagsToDocument(ctx, "projects/@test/doc-1.json", []string{"Foo"}))
+
+	revived, err := store.GetByName(ctx, "foo")
+	require.NoError(t, err)
+	assert.Empty(t, revived.DeletedAt)
+
+	docTags, err := store.GetByDocumentPath(ctx, "projects/@test/doc-1.json")
+	require.NoError(t, err)
+	require.Len(t, docTags, 1)
+	assert.Equal(t, "foo", docTags[0].Name)
+}
