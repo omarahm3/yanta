@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -98,6 +99,7 @@ func (m *Manager) startLocked() error {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		_ = os.Remove(discoveryPath())
 		m.lastErr = fmt.Sprintf("could not bind %s: %v", addr, err)
 		return fmt.Errorf("mcp: listening on %s: %w", addr, err)
 	}
@@ -141,6 +143,13 @@ func (m *Manager) stopLocked(ctx context.Context) error {
 	}
 	_ = os.Remove(discoveryPath())
 	err := m.httpSrv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		// Open streams (the stdio bridge holds a long-lived GET) block Shutdown
+		// until the deadline; cut them so the revoked token stops serving. Close
+		// can then only report the listener Shutdown already closed.
+		_ = m.httpSrv.Close()
+		err = nil
+	}
 	m.httpSrv = nil
 	m.running = false
 	m.url = ""
