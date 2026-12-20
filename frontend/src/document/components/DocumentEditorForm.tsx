@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { GranularErrorBoundary } from "@/app";
 import type { DocumentFindControls } from "../../editor/find";
 import { RichEditor } from "../../editor/RichEditor";
@@ -29,11 +29,11 @@ interface DocumentEditorFormProps {
 	kind?: DocumentKind;
 	scene?: ExcalidrawScene;
 	/**
-	 * Bumped by the controller on reload-from-disk. Used to key the CanvasEditor
-	 * so a reload remounts it — Excalidraw only ingests its scene at mount, so
-	 * updating `scene` alone would leave the live canvas stale.
+	 * Bumped on every form (re)initialization, including reload-from-disk. Both
+	 * editors read their content only at mount, so it keys them to remount with
+	 * the loaded content; 0 means the form has not been initialized yet.
 	 */
-	reloadNonce?: number;
+	formGeneration: number;
 	projectAlias?: string;
 	isEditMode: boolean;
 	isLoading: boolean;
@@ -61,7 +61,7 @@ export const DocumentEditorForm: React.FC<DocumentEditorFormProps> = ({
 	tags,
 	kind = "document",
 	scene,
-	reloadNonce = 0,
+	formGeneration,
 	projectAlias = "",
 	isEditMode,
 	isLoading,
@@ -163,8 +163,12 @@ export const DocumentEditorForm: React.FC<DocumentEditorFormProps> = ({
 		[isReadOnly, onTitleChange],
 	);
 
-	const blocksJson = useMemo(() => (blocks.length > 0 ? JSON.stringify(blocks) : ""), [blocks]);
 	const [editorKey, setEditorKey] = useState(0);
+	const seedKey = `${formGeneration}:${editorKey}`;
+	const [seed, setSeed] = useState(() => ({ key: seedKey, blocks }));
+	if (seed.key !== seedKey) {
+		setSeed({ key: seedKey, blocks });
+	}
 	const [editorRecoveryMode, setEditorRecoveryMode] = useState(false);
 	const [editorBoundaryMessage, setEditorBoundaryMessage] = useState(
 		"Something went wrong in the editor.",
@@ -240,7 +244,7 @@ export const DocumentEditorForm: React.FC<DocumentEditorFormProps> = ({
 									}
 								>
 									<CanvasEditor
-										key={`canvas-${reloadNonce}`}
+										key={`canvas-${formGeneration}`}
 										initialScene={scene}
 										projectAlias={projectAlias}
 										onChange={onSceneChange}
@@ -254,13 +258,14 @@ export const DocumentEditorForm: React.FC<DocumentEditorFormProps> = ({
 						</div>
 					) : (
 						<RichEditor
-							initialContent={blocksJson}
-							docKey={isEditMode ? `edit:${blocksJson ? "loaded" : "pending"}` : "new"}
+							projectAlias={projectAlias}
+							initialBlocks={seed.blocks}
+							docKey={`${isEditMode ? "edit" : "new"}:${formGeneration}`}
 							onChange={handleBlocksChange}
 							onTitleChange={handleTitleChange}
 							onReady={handleEditorReady}
 							editable={!isLoading && !isReadOnly}
-							isLoading={isLoading && isEditMode}
+							isLoading={isEditMode && (isLoading || formGeneration === 0)}
 							autoFocus={autoFocus}
 							disablePluginContributions={editorRecoveryMode}
 							find={find}

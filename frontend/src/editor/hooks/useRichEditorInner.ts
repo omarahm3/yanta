@@ -10,7 +10,6 @@ import { useCreateBlockNote } from "@blocknote/react";
 import { System } from "@wailsio/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { extractTitleFromBlocks } from "../../document/utils/documentUtils";
-import { useProjectContext } from "../../project";
 import { useNotification } from "../../shared/hooks";
 import { useAppearanceStore } from "../../shared/stores/appearance.store";
 import { useScale } from "../../shared/stores/scale.store";
@@ -42,6 +41,7 @@ import { useBlockNoteMenuPosition } from "./useBlockNoteMenuPosition";
 import { usePlainTextClipboard } from "./usePlainTextClipboard";
 
 export interface UseRichEditorInnerProps {
+	projectAlias: string;
 	blocks: PartialBlock[];
 	onChange?: (blocks: BlockNoteBlock[]) => void;
 	onTitleChange?: (title: string) => void;
@@ -52,6 +52,7 @@ export interface UseRichEditorInnerProps {
 }
 
 export function useRichEditorInner({
+	projectAlias,
 	blocks,
 	onChange,
 	onTitleChange,
@@ -60,7 +61,6 @@ export function useRichEditorInner({
 	autoFocus,
 	disablePluginContributions = false,
 }: UseRichEditorInnerProps) {
-	const { currentProject } = useProjectContext();
 	const { error: notifyError } = useNotification();
 	const { scale } = useScale();
 	const pluginExtensions = useEditorExtensions() as ExtensionFactoryInstance[];
@@ -92,11 +92,10 @@ export function useRichEditorInner({
 
 	const uploadFileFn = useCallback(
 		async (file: File) => {
-			const alias = currentProject?.alias ?? "";
-			if (!alias) throw new Error("No project selected");
-			return await uploadFile(file, alias);
+			if (!projectAlias) throw new Error("No project known for this document");
+			return await uploadFile(file, projectAlias);
 		},
-		[currentProject],
+		[projectAlias],
 	);
 
 	const schema = useMemo(
