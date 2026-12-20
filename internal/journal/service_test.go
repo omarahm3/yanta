@@ -3,8 +3,10 @@ package journal
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"yanta/internal/vault"
 )
@@ -765,5 +767,118 @@ func TestService_SearchEntries_ExcludesDeleted(t *testing.T) {
 
 	if len(results) != 0 {
 		t.Errorf("expected 0 results (deleted should be excluded), got %d", len(results))
+	}
+}
+
+func TestService_ListAllDates(t *testing.T) {
+	svc, tmpDir := setupTestService(t)
+	defer cleanupTestService(tmpDir)
+
+	ctx := context.Background()
+
+	seed := []struct{ project, date string }{
+		{"@aa", "2026-01-01"},
+		{"@aa", "2026-03-01"},
+		{"@bb", "2026-03-01"},
+		{"@bb", "2026-02-01"},
+	}
+	for _, s := range seed {
+		if _, err := svc.AppendEntryToDate(ctx, AppendEntryRequestWithDate{
+			ProjectAlias: s.project,
+			Content:      "entry " + s.date,
+			Date:         s.date,
+		}); err != nil {
+			t.Fatalf("append %s/%s: %v", s.project, s.date, err)
+		}
+	}
+
+	want := []string{"2026-03-01", "2026-02-01", "2026-01-01"}
+	for i := 0; i < 20; i++ {
+		got, err := svc.ListAllDates(ctx)
+		if err != nil {
+			t.Fatalf("ListAllDates: %v", err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("call %d: got %v, want %v", i, got, want)
+		}
+	}
+}
+
+func TestService_UpdateEntry_DeletedEntryRejected(t *testing.T) {
+	svc, tmpDir := setupTestService(t)
+	defer cleanupTestService(tmpDir)
+
+	ctx := context.Background()
+
+	entry, err := svc.AppendEntry(ctx, AppendEntryRequest{ProjectAlias: "@personal", Content: "Original"})
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := svc.DeleteEntry(ctx, "@personal", TodayDate(), entry.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	_, err = svc.UpdateEntry(ctx, UpdateEntryRequest{
+		ProjectAlias: "@personal",
+		Date:         TodayDate(),
+		EntryID:      entry.ID,
+		Content:      "Edited after delete",
+	})
+	if err == nil {
+		t.Fatal("expected error updating a deleted entry")
+	}
+
+	file, err := svc.GetByDate(ctx, "@personal", TodayDate())
+	if err != nil {
+		t.Fatalf("get by date: %v", err)
+	}
+	got := file.GetEntry(entry.ID)
+	if got == nil {
+		t.Fatal("deleted entry missing from file")
+	}
+	if !got.Deleted || got.Content != "Original" {
+		t.Errorf("entry changed on disk: deleted=%v content=%q", got.Deleted, got.Content)
+	}
+}
+
+func TestCreateSnippet_LowercaseChangesByteLength(t *testing.T) {
+	result := createSnippet(strings.Repeat("Ⱥ", 200)+" needle tail", "needle", 100)
+	if !strings.Contains(result, "needle") {
+		t.Errorf("snippet missing match: %q", result)
+	}
+	if !utf8.ValidString(result) {
+		t.Errorf("snippet is not valid UTF-8: %q", result)
+	}
+}
+
+func TestCreateSnippet_NoMatchTruncatesOnRuneBoundary(t *testing.T) {
+	result := createSnippet(strings.Repeat("Ⱥ", 200), "needle", 101)
+	if !utf8.ValidString(result) {
+		t.Errorf("snippet is not valid UTF-8: %q", result)
+	}
+}
+
+func TestService_RestoreEntry_NotDeletedReturnsError(t *testing.T) {
+	svc, tmpDir := setupTestService(t)
+	defer cleanupTestService(tmpDir)
+
+	ctx := context.Background()
+
+	entry, err := svc.AppendEntry(ctx, AppendEntryRequest{ProjectAlias: "@personal", Content: "Live entry"})
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+
+	err = svc.RestoreEntry(ctx, "@personal", TodayDate(), entry.ID)
+	if err == nil || !strings.Contains(err.Error(), "entry not deleted") {
+		t.Fatalf("expected 'entry not deleted' error, got %v", err)
+	}
+
+	file, err := svc.GetToday(ctx, "@personal")
+	if err != nil {
+		t.Fatalf("get today: %v", err)
+	}
+	if len(file.Entries) != 1 || file.Entries[0].Deleted {
+		t.Errorf("on-disk entries changed: %+v", file.Entries)
 	}
 }

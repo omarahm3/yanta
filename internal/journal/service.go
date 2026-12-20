@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -176,7 +178,7 @@ func (s *Service) AppendEntryToDate(ctx context.Context, req AppendEntryRequestW
 
 	// Index in FTS (non-critical - log warning on failure)
 	if s.ftsStore != nil {
-		if err := s.ftsStore.InsertJournalEntry(context.Background(), projectAlias, date, entry.ID, entry.Content, entry.Tags); err != nil {
+		if err := s.ftsStore.UpdateJournalEntry(context.Background(), projectAlias, date, entry.ID, entry.Content, entry.Tags); err != nil {
 			logger.WithError(err).WithFields(map[string]any{
 				"project": projectAlias,
 				"date":    date,
@@ -283,6 +285,7 @@ func (s *Service) ListAllDates(ctx context.Context) ([]string, error) {
 	for d := range dateSet {
 		dates = append(dates, d)
 	}
+	sort.Sort(sort.Reverse(sort.StringSlice(dates)))
 
 	return dates, nil
 }
@@ -370,7 +373,7 @@ func (s *Service) UpdateEntry(ctx context.Context, req UpdateEntryRequest) (*Jou
 	}
 
 	entry := file.GetEntry(req.EntryID)
-	if entry == nil {
+	if entry == nil || entry.Deleted {
 		return nil, fmt.Errorf("entry not found: %s", req.EntryID)
 	}
 
@@ -652,33 +655,26 @@ type SearchResult struct {
 
 // createSnippet creates a snippet around the matched query.
 func createSnippet(content, query string, maxLen int) string {
-	contentLower := strings.ToLower(content)
-	queryLower := strings.ToLower(query)
+	runes := []rune(content)
+	lower := strings.ToLower(content)
 
-	idx := strings.Index(contentLower, queryLower)
-	if idx == -1 {
-		if len(content) > maxLen {
-			return content[:maxLen] + "..."
+	byteIdx := strings.Index(lower, strings.ToLower(query))
+	if byteIdx == -1 {
+		if len(runes) > maxLen {
+			return string(runes[:maxLen]) + "..."
 		}
 		return content
 	}
 
-	// Calculate snippet bounds
-	start := idx - 30
-	if start < 0 {
-		start = 0
-	}
+	idx := utf8.RuneCountInString(lower[:byteIdx])
+	start := max(idx-30, 0)
+	end := min(idx+utf8.RuneCountInString(query)+70, len(runes))
 
-	end := idx + len(query) + 70
-	if end > len(content) {
-		end = len(content)
-	}
-
-	snippet := content[start:end]
+	snippet := string(runes[start:end])
 	if start > 0 {
 		snippet = "..." + snippet
 	}
-	if end < len(content) {
+	if end < len(runes) {
 		snippet = snippet + "..."
 	}
 
@@ -703,6 +699,9 @@ func (s *Service) RestoreEntry(ctx context.Context, projectAlias, date, entryID 
 	if entry == nil {
 		return fmt.Errorf("entry not found: %s", entryID)
 	}
+	if !entry.Deleted {
+		return fmt.Errorf("entry not deleted: %s", entryID)
+	}
 
 	entry.Deleted = false
 	file.UpdateTimestamp()
@@ -720,7 +719,7 @@ func (s *Service) RestoreEntry(ctx context.Context, projectAlias, date, entryID 
 
 	// Re-add to FTS (non-critical - log warning on failure)
 	if s.ftsStore != nil {
-		if err := s.ftsStore.InsertJournalEntry(context.Background(), projectAlias, date, entry.ID, entry.Content, entry.Tags); err != nil {
+		if err := s.ftsStore.UpdateJournalEntry(context.Background(), projectAlias, date, entry.ID, entry.Content, entry.Tags); err != nil {
 			logger.WithError(err).WithFields(map[string]any{
 				"project": projectAlias,
 				"date":    date,
