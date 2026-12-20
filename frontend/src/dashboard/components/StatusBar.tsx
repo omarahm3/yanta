@@ -168,7 +168,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 				className="ml-auto inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors hover:bg-accent/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 			>
 				<StatusBarItem label="Project" value={currentContext} title={`Project: ${currentContext}`} />
-				<ChevronsUpDown className="size-3 text-text-dim/70" aria-hidden="true" />
+				<ChevronsUpDown className="size-3 text-text-dim" aria-hidden="true" />
 			</button>
 		</div>
 	);

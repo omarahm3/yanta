@@ -12,7 +12,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 			<input
 				type={type}
 				className={cn(
-					"input w-full bg-glass-bg/20 backdrop-blur-sm border-glass-border focus:border-accent focus:ring-1 focus:ring-accent/30 placeholder:text-text-dim/50",
+					"input w-full bg-glass-bg/20 backdrop-blur-sm border-glass-border focus:border-accent focus:ring-1 focus:ring-accent/30 placeholder:text-text-dim",
 					variant === "ghost" && "bg-transparent border-none shadow-none",
 					error && "border-red-500 focus:border-red-500 focus:ring-red-500",
 					type === "number" && "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none",
