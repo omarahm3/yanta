@@ -105,7 +105,7 @@ export const MetadataSidebar: React.FC<MetadataSidebarProps> = ({
 					{metadata.tags.map((tag) => (
 						<span
 							key={tag}
-							className="px-2 py-0.5 bg-glass-bg/20 backdrop-blur-sm border border-glass-border rounded text-xs text-cyan cursor-pointer transition-all hover:border-cyan hover:bg-cyan/10"
+							className="px-2 py-0.5 bg-glass-bg/20 backdrop-blur-sm border border-glass-border rounded text-xs text-accent cursor-pointer transition-all hover:border-accent hover:bg-accent/10"
 						>
 							#{tag}
 						</span>

@@ -94,7 +94,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 							return (
 								<li key={`${crumb.label}-${String(i)}`} className="flex items-center">
 									{i > 0 && (
-										<span className="mx-1.5 text-text-dim/50 select-none" aria-hidden="true">
+										<span className="mx-1.5 text-text-dim select-none" aria-hidden="true">
 											/
 										</span>
 									)}
@@ -128,7 +128,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 						})}
 						{projectAlias && (
 							<li aria-hidden="true">
-								<span className="mx-1.5 text-text-dim/50 select-none">·</span>
+								<span className="mx-1.5 text-text-dim select-none">·</span>
 								<span className="text-text-dim text-sm">{projectAlias}</span>
 							</li>
 						)}

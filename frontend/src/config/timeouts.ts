@@ -12,7 +12,7 @@ export const TIMEOUTS = {
 	/** Search input debounce (Search page). */
 	searchDebounceMs: 300,
 	/** Document picker filter debounce (EmptyPaneDocumentPicker). */
-	/** Delay before restoring focus after modal open (WelcomeOverlay, MoveDocumentDialog, NewProjectDialog, HelpModal). */
+	/** Delay before restoring focus after modal open (MoveDocumentDialog, NewProjectDialog, HelpModal). */
 	focusRestoreMs: 100,
 	/** Delay before clearing git error toast (GlobalCommandPalette). */
 	gitErrorDismissMs: 300,

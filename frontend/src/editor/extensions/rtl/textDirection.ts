@@ -1,4 +1,5 @@
 const RTL_RANGES = [
+	[0x0590, 0x05ff], // Hebrew
 	[0x0600, 0x06ff], // Arabic
 	[0x0700, 0x074f], // Syriac
 	[0x0750, 0x077f], // Arabic Supplement
@@ -7,6 +8,7 @@ const RTL_RANGES = [
 	[0x0800, 0x083f], // Samaritan
 	[0x0840, 0x085f], // Mandaic
 	[0x08a0, 0x08ff], // Arabic Extended-A
+	[0xfb1d, 0xfb4f], // Hebrew Presentation Forms
 	[0xfb50, 0xfdff], // Arabic Presentation Forms-A
 	[0xfe70, 0xfeff], // Arabic Presentation Forms-B
 ];

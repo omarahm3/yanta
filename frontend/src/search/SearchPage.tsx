@@ -601,7 +601,7 @@ const SearchResultCard: React.FC<SearchResultCardProps> = React.memo(
 					<div className="flex items-center gap-3 text-xs">
 						<span
 							className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-								isNote ? "bg-yellow/20 text-yellow" : "bg-blue/20 text-blue"
+								isNote ? "bg-yellow/20 text-yellow" : "bg-accent/20 text-accent"
 							}`}
 						>
 							{isNote ? "Note" : "Document"}

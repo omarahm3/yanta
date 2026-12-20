@@ -1,8 +1,8 @@
 import type React from "react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback } from "react";
 import { formatShortcutKeyForDisplay } from "@/config/shortcuts";
 import { getMergedConfig } from "@/shared/stores/preferences.store";
-import { useDialog } from "../../shared/stores/dialog.store";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../shared/ui/dialog";
 import { cn } from "../../shared/utils/cn";
 import { useOnboarding } from "../hooks";
 
@@ -52,77 +52,34 @@ const ShortcutBadge: React.FC<ShortcutBadgeProps> = ({ keys, label }) => {
 
 export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ className }) => {
 	const { shouldShowWelcome, dismissWelcome } = useOnboarding();
-	const { openDialog, closeDialog } = useDialog();
-	const buttonRef = useRef<HTMLButtonElement>(null);
 
-	const handleDismiss = useCallback(() => {
-		dismissWelcome();
-		closeDialog();
-	}, [dismissWelcome, closeDialog]);
-
-	useEffect(() => {
-		if (shouldShowWelcome) {
-			openDialog();
-		}
-	}, [shouldShowWelcome, openDialog]);
-
-	useEffect(() => {
-		if (!shouldShowWelcome) return;
-
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Enter" || event.key === "Escape") {
-				event.preventDefault();
-				event.stopPropagation();
-				handleDismiss();
-			}
-		};
-
-		window.addEventListener("keydown", handleKeyDown, true);
-		return () => {
-			window.removeEventListener("keydown", handleKeyDown, true);
-		};
-	}, [shouldShowWelcome, handleDismiss]);
-
-	useEffect(() => {
-		if (!shouldShowWelcome) return;
-		const timer = setTimeout(
-			() => buttonRef.current?.focus(),
-			getMergedConfig().timeouts.focusRestoreMs,
-		);
-		return () => clearTimeout(timer);
-	}, [shouldShowWelcome]);
-
-	if (!shouldShowWelcome) {
-		return null;
-	}
+	const handleOpenChange = useCallback(
+		(open: boolean) => {
+			if (!open) dismissWelcome();
+		},
+		[dismissWelcome],
+	);
 
 	return (
-		<div
-			className={cn("fixed inset-0 z-50 flex items-center justify-center", className)}
-			data-testid="welcome-overlay"
-		>
-			{/* Frosted glass backdrop - not clickable to dismiss */}
-			<div className="absolute inset-0 bg-black/60 backdrop-blur-sm" aria-hidden="true" />
-
-			{/* Centered card */}
-			<div
-				className="relative z-10 w-full max-w-md mx-4 p-8 rounded-xl bg-glass-bg/80 backdrop-blur-xl border border-glass-border shadow-2xl"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="welcome-title"
-				aria-describedby="welcome-description"
+		<Dialog open={shouldShowWelcome} onOpenChange={handleOpenChange}>
+			<DialogContent
+				showCloseButton={false}
+				onInteractOutside={(event) => event.preventDefault()}
+				data-testid="welcome-overlay"
+				className={cn(
+					"block max-w-md sm:max-w-md p-8 bg-glass-bg/80 backdrop-blur-xl border-glass-border shadow-2xl",
+					className,
+				)}
 			>
-				{/* Header */}
 				<div className="text-center mb-6">
-					<h1 id="welcome-title" className="text-2xl font-bold text-text-bright mb-2">
+					<DialogTitle className="text-2xl font-bold leading-normal text-text-bright mb-2">
 						Welcome to YANTA
-					</h1>
-					<p id="welcome-description" className="text-text-dim">
+					</DialogTitle>
+					<DialogDescription className="text-base text-text-dim">
 						Your keyboard-first note-taking companion
-					</p>
+					</DialogDescription>
 				</div>
 
-				{/* Keyboard shortcuts */}
 				<div className="space-y-3 mb-6">
 					<ShortcutBadge
 						keys={splitFormattedShortcut(
@@ -133,22 +90,19 @@ export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ className }) => 
 					<ShortcutBadge keys={["?"]} label="View All Shortcuts" />
 				</div>
 
-				{/* Tip */}
 				<p className="text-sm text-text-dim text-center mb-6">
 					The command palette shows keyboard shortcuts for each action.
 				</p>
 
-				{/* Action button */}
 				<button
-					ref={buttonRef}
 					type="button"
-					onClick={handleDismiss}
+					onClick={dismissWelcome}
 					className="w-full btn btn-primary py-3 text-base font-semibold"
 					data-testid="welcome-dismiss-button"
 				>
 					Got it, let's start
 				</button>
-			</div>
-		</div>
+			</DialogContent>
+		</Dialog>
 	);
 };

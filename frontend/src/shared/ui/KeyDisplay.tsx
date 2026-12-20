@@ -12,7 +12,7 @@ export const KeyDisplay: React.FC<KeyDisplayProps> = ({ keys, className }) => {
 			{keys.map((key, index) => (
 				<React.Fragment key={key}>
 					{index > 0 && <span className="text-text-dim">+</span>}
-					<kbd className="bg-surface/80 border border-border rounded px-1.5 py-0.5 text-xs font-mono text-cyan">
+					<kbd className="bg-surface/80 border border-border rounded px-1.5 py-0.5 text-xs font-mono text-accent">
 						{key}
 					</kbd>
 				</React.Fragment>

@@ -31,4 +31,9 @@ describe("resolveBlockDir", () => {
 		expect(resolveBlockDir("123 !?", null)).toBeUndefined();
 		expect(resolveBlockDir("123 !?", "ltr")).toBeUndefined();
 	});
+
+	it("detects rtl for Hebrew text", () => {
+		expect(resolveBlockDir("שלום עולם", null)).toBe("rtl");
+		expect(resolveBlockDir("שלום", "ltr")).toBe("rtl");
+	});
 });

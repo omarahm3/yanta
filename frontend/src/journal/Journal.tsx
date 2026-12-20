@@ -95,6 +95,7 @@ const JournalComponent: React.FC<JournalProps> = ({
 				sidebarSections={sidebarSections}
 				currentPage="journal"
 				onRegisterToggleSidebar={onRegisterToggleSidebar}
+				hasSelection={selectedIds.size > 0}
 			>
 				<div className={cn("flex flex-col h-full", className)}>
 					{/* Date picker */}

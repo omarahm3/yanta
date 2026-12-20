@@ -473,4 +473,17 @@ describe("ConfirmDialog", () => {
 		expect(useDialogStore.getState().openCount).toBe(1);
 		useDialogStore.getState().reset();
 	});
+
+	it("typed-confirm input is labelled and Enter confirms once valid", () => {
+		const onConfirm = vi.fn();
+		renderDialog({ onConfirm, inputPrompt: "Type DELETE to confirm", expectedInput: "DELETE" });
+
+		const input = screen.getByLabelText("Type DELETE to confirm");
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(onConfirm).not.toHaveBeenCalled();
+
+		fireEvent.change(input, { target: { value: "DELETE" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(onConfirm).toHaveBeenCalledTimes(1);
+	});
 });

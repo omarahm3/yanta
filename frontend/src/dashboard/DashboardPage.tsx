@@ -109,6 +109,7 @@ const DashboardComponent: React.FC<DashboardProps> = ({
 				headerActions={headerActions}
 				onRegisterToggleSidebar={onRegisterToggleSidebar}
 				hasSelection={documentList.selectedDocuments.size > 0}
+				selectionArchived={showArchived}
 				documentCount={documents.length}
 			>
 				{isLoading ? (

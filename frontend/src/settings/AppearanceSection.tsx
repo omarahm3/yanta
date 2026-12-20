@@ -99,8 +99,11 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 				>
 					<div className="space-y-4">
 						<div className="space-y-2">
-							<Label variant="uppercase">Theme</Label>
+							<Label htmlFor="appearance-theme" variant="uppercase">
+								Theme
+							</Label>
 							<Select
+								id="appearance-theme"
 								value={theme}
 								onChange={(value) => onThemeChange(value as ThemeMode)}
 								options={THEME_OPTIONS}
@@ -119,6 +122,7 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 								</div>
 							</div>
 							<Toggle
+								label="Expanded Sidebar"
 								checked={sidebarVisible}
 								onChange={onSidebarVisibleChange}
 								disabled={sidebarLoading}
@@ -133,6 +137,7 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 								</div>
 							</div>
 							<Toggle
+								label="Show Keyboard Hints"
 								checked={showFooterHints}
 								onChange={onShowFooterHintsChange}
 								disabled={footerHintsLoading}
@@ -148,6 +153,7 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 									</div>
 								</div>
 								<Toggle
+									label="Show Shortcut Tooltips"
 									checked={showShortcutTooltips}
 									onChange={onShowShortcutTooltipsChange}
 									disabled={shortcutTooltipsLoading}
@@ -163,12 +169,19 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 									compositors.
 								</div>
 							</div>
-							<Toggle checked={reducedEffects} onChange={setReducedEffects} />
+							<Toggle
+								label="Reduce Visual Effects"
+								checked={reducedEffects}
+								onChange={setReducedEffects}
+							/>
 						</div>
 
 						<div className="space-y-2">
-							<Label variant="uppercase">Density</Label>
+							<Label htmlFor="appearance-density" variant="uppercase">
+								Density
+							</Label>
 							<Select
+								id="appearance-density"
 								value={densityMode}
 								onChange={(value) => setDensityMode(value as DensityMode)}
 								options={DENSITY_OPTIONS}
@@ -179,8 +192,11 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 						</div>
 
 						<div className="space-y-2">
-							<Label variant="uppercase">Interface Scale</Label>
+							<Label htmlFor="appearance-scale" variant="uppercase">
+								Interface Scale
+							</Label>
 							<Select
+								id="appearance-scale"
 								value={formatScaleValue(appScale)}
 								onChange={(value) => onAppScaleChange(parseFloat(value))}
 								options={SCALE_OPTIONS}
@@ -193,8 +209,11 @@ export const AppearanceSection = React.forwardRef<HTMLDivElement, AppearanceSect
 
 						{isLinux && (
 							<div className="space-y-2 pt-4 border-t border-border">
-								<Label variant="uppercase">Linux Graphics Mode</Label>
+								<Label htmlFor="appearance-linux-graphics" variant="uppercase">
+									Linux Graphics Mode
+								</Label>
 								<Select
+									id="appearance-linux-graphics"
 									value={linuxGraphicsMode}
 									onChange={(value) => onLinuxGraphicsModeChange(value as LinuxGraphicsMode)}
 									options={LINUX_GRAPHICS_OPTIONS}

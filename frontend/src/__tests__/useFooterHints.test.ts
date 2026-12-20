@@ -32,8 +32,23 @@ describe("useFooterHints", () => {
 			);
 			const labels = result.current.hints.map((h) => h.label);
 			expect(labels).toContain("Move");
-			expect(labels).toContain("Restore");
+			expect(labels).toContain("Archive");
+			expect(labels).not.toContain("Restore");
 			expect(labels).toContain("Export MD");
+		});
+
+		it("hints Restore instead of Archive when the selection is archived", () => {
+			const { result } = renderHook(() =>
+				useFooterHints({
+					currentPage: "dashboard",
+					hasSelection: true,
+					selectionArchived: true,
+					documentCount: 5,
+				}),
+			);
+			const labels = result.current.hints.map((h) => h.label);
+			expect(labels).toContain("Restore");
+			expect(labels).not.toContain("Archive");
 		});
 
 		it("includes navigation hint for dashboard", () => {
@@ -95,6 +110,7 @@ describe("useFooterHints", () => {
 				useFooterHints({ currentPage: "journal", hasSelection: true }),
 			);
 			expect(result.current.hints.some((h) => h.label === "Promote")).toBe(true);
+			expect(result.current.hints.some((h) => h.label === "Delete")).toBe(true);
 		});
 
 		it("hides promote hint when nothing is selected", () => {
@@ -151,11 +167,22 @@ describe("useFooterHints", () => {
 			expect(result.current.hints.some((h) => h.label === "Restore")).toBe(false);
 		});
 
-		it("shows restore hint when items are selected", () => {
+		it("shows restore hint when an archived project is selected", () => {
+			const { result } = renderHook(() =>
+				useFooterHints({ currentPage: "projects", hasSelection: true, selectionArchived: true }),
+			);
+			const labels = result.current.hints.map((h) => h.label);
+			expect(labels).toContain("Restore");
+			expect(labels).not.toContain("Delete");
+		});
+
+		it("shows delete hint when an active project is selected", () => {
 			const { result } = renderHook(() =>
 				useFooterHints({ currentPage: "projects", hasSelection: true }),
 			);
-			expect(result.current.hints.some((h) => h.label === "Restore")).toBe(true);
+			const labels = result.current.hints.map((h) => h.label);
+			expect(labels).toContain("Delete");
+			expect(labels).not.toContain("Restore");
 		});
 	});
 

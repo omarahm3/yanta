@@ -2,7 +2,7 @@ import { ChevronDown, Command } from "lucide-react";
 import type React from "react";
 import { formatShortcutKeyForDisplay } from "@/config/shortcuts";
 import { getMergedConfig } from "@/shared/stores/preferences.store";
-import logoImage from "../../assets/images/logo-universal.png";
+import logoImage from "../../assets/images/logo.svg";
 import { useCommandPaletteStore } from "../../command-palette/commandPalette.store";
 import { useSidebarStateStore } from "../stores/sidebarState.store";
 import { cn } from "../utils/cn";
@@ -94,7 +94,7 @@ const PanelRow: React.FC<{ item: SidebarItem }> = ({ item }) => (
 		>
 			<span className="min-w-0 flex-1 truncate">{item.label}</span>
 			{typeof item.count === "number" && (
-				<span className="shrink-0 text-[11px] tabular-nums text-text-dim/70">{item.count}</span>
+				<span className="shrink-0 text-[11px] tabular-nums text-text-dim">{item.count}</span>
 			)}
 		</button>
 		{item.action && (
@@ -129,7 +129,7 @@ const PanelSection: React.FC<{ section: SidebarSection }> = ({ section }) => {
 				onClick={() => toggleSection(section.id)}
 				aria-expanded={!collapsed}
 				aria-controls={regionId}
-				className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-text-dim/60 transition-colors hover:text-text-dim focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+				className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-text-dim transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
 			>
 				<ChevronDown
 					className={cn(

@@ -162,7 +162,7 @@ const JournalEntryComponent: React.FC<JournalEntryProps> = ({
 									}
 								}}
 								rows={Math.min(8, Math.max(2, draft.split("\n").length))}
-								className="w-full resize-y rounded-md border border-border bg-bg-dark px-2 py-1.5 text-sm text-text-primary focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
+								className="w-full resize-y rounded-md border border-border bg-bg-dark px-2 py-1.5 text-sm text-text focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
 								aria-label="Edit entry"
 							/>
 							<div className="flex items-center gap-2 text-xs">
@@ -180,7 +180,7 @@ const JournalEntryComponent: React.FC<JournalEntryProps> = ({
 							{/* Text content */}
 							<button
 								type="button"
-								className="flex-1 min-w-0 cursor-pointer text-left text-sm text-text-primary hover:text-accent whitespace-pre-wrap"
+								className="flex-1 min-w-0 cursor-pointer text-left text-sm text-text hover:text-accent whitespace-pre-wrap"
 								onClick={() => onEntryClick(entry.id)}
 							>
 								{entry.content}

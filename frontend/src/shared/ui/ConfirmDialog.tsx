@@ -117,11 +117,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
 					{inputPrompt && expectedInput && (
 						<div className="space-y-2">
-							<Label>{inputPrompt}</Label>
+							<Label htmlFor="confirm-input">{inputPrompt}</Label>
 							<Input
+								id="confirm-input"
 								type="text"
 								value={inputValue}
 								onChange={(e) => setInputValue(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" && canConfirm) {
+										e.preventDefault();
+										handleConfirm();
+									}
+								}}
 								ref={inputRef}
 								placeholder={expectedInput}
 								autoFocus

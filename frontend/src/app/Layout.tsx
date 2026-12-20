@@ -91,6 +91,7 @@ export interface LayoutProps {
 	children: ReactNode;
 	onRegisterToggleSidebar?: (handler: () => void) => void;
 	hasSelection?: boolean;
+	selectionArchived?: boolean;
 	documentCount?: number;
 }
 
@@ -134,6 +135,7 @@ export const Layout: React.FC<LayoutProps> = ({
 	children,
 	onRegisterToggleSidebar,
 	hasSelection,
+	selectionArchived,
 	documentCount,
 }) => {
 	const { sidebarVisible, toggleSidebar, isLoading: sidebarLoading } = useSidebarSetting();
@@ -141,7 +143,12 @@ export const Layout: React.FC<LayoutProps> = ({
 	const { currentProject } = useProjectContext();
 	useProjectSwitchNotification();
 	const { heightInRem } = useTitleBarContext();
-	const { hints: footerHints } = useFooterHints({ currentPage, hasSelection, documentCount });
+	const { hints: footerHints } = useFooterHints({
+		currentPage,
+		hasSelection,
+		selectionArchived,
+		documentCount,
+	});
 	const { isBelowLg } = useResponsive();
 	const [manualSidebarOpen, setManualSidebarOpen] = useState(false);
 	const canGoBack = useNavHistoryStore(selectCanGoBack);
@@ -232,7 +239,15 @@ export const Layout: React.FC<LayoutProps> = ({
 			className="layout-root relative flex overflow-hidden font-sans text-sm leading-relaxed bg-bg-dark text-text selection:bg-accent/30 selection:text-text-bright"
 			style={layoutStyle}
 		>
+			<button
+				type="button"
+				onClick={() => contentRef.current?.focus()}
+				className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-40 focus:px-3 focus:py-2 focus:rounded-md focus:bg-accent focus:text-bg"
+			>
+				Skip to main content
+			</button>
 			<div
+				inert={!sidebarShown}
 				className={cn(
 					"sidebar-transition relative z-20 h-full",
 					sidebarShown ? "sidebar-visible" : "sidebar-hidden",
@@ -249,13 +264,6 @@ export const Layout: React.FC<LayoutProps> = ({
 				role="main"
 				className="flex flex-col flex-1 overflow-hidden main-content-transition relative z-10 bg-bg"
 			>
-				<button
-					type="button"
-					onClick={() => contentRef.current?.focus()}
-					className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-40 focus:px-3 focus:py-2 focus:rounded-md focus:bg-accent focus:text-bg"
-				>
-					Skip to main content
-				</button>
 				{currentPage !== "settings" && (
 					<div className="sticky top-0 z-40">
 						<HeaderBar

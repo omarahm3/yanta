@@ -26,8 +26,11 @@ export function SaveErrorBanner() {
 	}
 
 	return (
-		<div className="fixed bottom-4 right-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-destructive/50 bg-destructive/10 p-4 shadow-lg backdrop-blur-sm">
-			<AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+		<div
+			role="alert"
+			className="fixed bottom-4 right-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-destructive/50 bg-destructive/10 p-4 shadow-lg backdrop-blur-sm"
+		>
+			<AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" aria-hidden="true" />
 			<div className="flex-1">
 				<p className="text-sm font-medium text-destructive">Save failed</p>
 				<p className="mt-1 text-xs text-muted-foreground">{activeEntry.error.message}</p>
@@ -50,7 +53,7 @@ export function SaveErrorBanner() {
 			</div>
 			<button
 				type="button"
-				onClick={clearError}
+				onClick={handleDismiss}
 				className="rounded-md p-1 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
 				aria-label="Close"
 			>

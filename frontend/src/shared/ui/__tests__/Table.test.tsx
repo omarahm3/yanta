@@ -47,4 +47,47 @@ describe("Table accessibility", () => {
 		fireEvent.keyDown(row, { key: " " });
 		expect(onRowSelect).toHaveBeenCalledWith(rows[2]);
 	});
+
+	it("moves focus with the selection only when a row had focus", () => {
+		const { container, rerender } = render(
+			<>
+				<button type="button">outside</button>
+				<Table columns={columns} rows={rows} selectedRowId="a" />
+			</>,
+		);
+		const rowA = container.querySelector<HTMLElement>('[data-row-id="a"]');
+		const rowB = container.querySelector<HTMLElement>('[data-row-id="b"]');
+		rowA?.focus();
+
+		rerender(
+			<>
+				<button type="button">outside</button>
+				<Table columns={columns} rows={rows} selectedRowId="b" />
+			</>,
+		);
+		expect(document.activeElement).toBe(rowB);
+
+		const outside = screen.getByText("outside");
+		outside.focus();
+		rerender(
+			<>
+				<button type="button">outside</button>
+				<Table columns={columns} rows={rows} selectedRowId="a" />
+			</>,
+		);
+		expect(document.activeElement).toBe(outside);
+	});
+
+	it("does not hijack Enter/Space from controls inside a row", () => {
+		const onRowSelect = vi.fn();
+		const rowsWithButton: TableRow[] = [
+			{ id: "a", name: <button type="button">Rename</button>, size: "1kb" },
+		];
+		render(<Table columns={columns} rows={rowsWithButton} onRowSelect={onRowSelect} />);
+		const button = screen.getByRole("button", { name: "Rename" });
+
+		expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+		expect(fireEvent.keyDown(button, { key: " " })).toBe(true);
+		expect(onRowSelect).not.toHaveBeenCalled();
+	});
 });

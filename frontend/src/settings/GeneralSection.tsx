@@ -40,7 +40,11 @@ export const GeneralSection = React.forwardRef<HTMLDivElement, GeneralSectionPro
 									When enabled, closing the window will hide YANTA instead of quitting. {restoreHint}
 								</div>
 							</div>
-							<Toggle checked={keepInBackground} onChange={onKeepInBackgroundToggle} />
+							<Toggle
+								label="Keep running in background when closed"
+								checked={keepInBackground}
+								onChange={onKeepInBackgroundToggle}
+							/>
 						</div>
 
 						<div className="flex items-center justify-between">
@@ -51,7 +55,12 @@ export const GeneralSection = React.forwardRef<HTMLDivElement, GeneralSectionPro
 									to be enabled.
 								</div>
 							</div>
-							<Toggle checked={startHidden} onChange={onStartHiddenToggle} disabled={!keepInBackground} />
+							<Toggle
+								label="Start hidden in background"
+								checked={startHidden}
+								onChange={onStartHiddenToggle}
+								disabled={!keepInBackground}
+							/>
 						</div>
 
 						{isLinux && (
@@ -64,7 +73,11 @@ export const GeneralSection = React.forwardRef<HTMLDivElement, GeneralSectionPro
 										<span className="text-yellow"> Requires restart to take effect.</span>
 									</div>
 								</div>
-								<Toggle checked={linuxWindowMode === "frameless"} onChange={onLinuxWindowModeToggle} />
+								<Toggle
+									label="Frameless window mode"
+									checked={linuxWindowMode === "frameless"}
+									onChange={onLinuxWindowModeToggle}
+								/>
 							</div>
 						)}
 					</div>

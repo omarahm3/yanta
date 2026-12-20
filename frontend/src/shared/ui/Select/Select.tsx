@@ -14,6 +14,7 @@ export interface SelectOption {
 }
 
 export interface SelectProps {
+	id: string;
 	value: string;
 	onChange: (value: string) => void;
 	options: SelectOption[];
@@ -23,7 +24,7 @@ export interface SelectProps {
 }
 
 export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
-	({ value, onChange, options, disabled = false, className, variant = "default" }, ref) => {
+	({ id, value, onChange, options, disabled = false, className, variant = "default" }, ref) => {
 		const variantClasses = {
 			default: "",
 			ghost: "bg-transparent border-none shadow-none",
@@ -41,7 +42,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
 
 		return (
 			<ShadcnSelect value={value} onValueChange={onChange} disabled={disabled}>
-				<SelectTrigger ref={ref} className={cn("w-full", variantClasses[variant], className)}>
+				<SelectTrigger id={id} ref={ref} className={cn("w-full", variantClasses[variant], className)}>
 					<SelectValue placeholder="Select..." />
 				</SelectTrigger>
 				<SelectContent>

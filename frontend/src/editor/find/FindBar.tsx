@@ -161,6 +161,7 @@ export function FindBar({
 					type="button"
 					onClick={() => find.toggleCaseSensitive()}
 					aria-pressed={find.caseSensitive}
+					aria-label="Match case"
 					title="Match case"
 					className={cn(
 						"flex h-6 w-6 items-center justify-center rounded text-xs font-semibold transition-colors hover:bg-accent/10",

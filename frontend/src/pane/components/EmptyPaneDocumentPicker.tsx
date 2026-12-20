@@ -137,7 +137,7 @@ export const EmptyPaneDocumentPicker: React.FC<EmptyPaneDocumentPickerProps> = (
 							setHighlightedIndex(0);
 						}}
 						placeholder="Search documents..."
-						className="w-full pl-9 pr-3 py-2 text-sm bg-glass-bg/20 backdrop-blur-sm border border-glass-border rounded-md text-text placeholder:text-text-dim/50 focus:outline-none focus:ring-1 focus:ring-accent"
+						className="w-full pl-9 pr-3 py-2 text-sm bg-glass-bg/20 backdrop-blur-sm border border-glass-border rounded-md text-text placeholder:text-text-dim focus:outline-none focus:ring-1 focus:ring-accent"
 					/>
 				</div>
 

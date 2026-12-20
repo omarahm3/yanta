@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vitest";
@@ -66,5 +68,24 @@ describe("createRTLPlugin appendTransaction (range-limited)", () => {
 		const next = state.apply(state.tr.insertText(" world", state.doc.child(0).content.size + 1));
 
 		expect(next.doc.child(0).attrs.dir).toBe("ltr");
+	});
+});
+
+describe("rtl.css", () => {
+	const rtlCss = readFileSync(resolve(__dirname, "rtl.css"), "utf8");
+
+	it("never forces text-align on [dir] blocks, so BlockNote alignment wins", () => {
+		const forcedAlignRules = rtlCss
+			.split("}")
+			.map((rule) => rule.split("{"))
+			.filter(
+				([selector, body]) =>
+					selector?.includes("[dir=") && /text-align:[^;]*!important/.test(body ?? ""),
+			)
+			.map(([selector]) => selector.trim());
+
+		expect(rtlCss).toContain(".bn-editor");
+		expect(forcedAlignRules).toEqual([]);
+		expect(rtlCss).not.toMatch(/\[dir="(ltr|rtl)"\]\s*\*/);
 	});
 });
