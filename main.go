@@ -22,11 +22,11 @@ import (
 	"yanta/internal/asset"
 	"yanta/internal/config"
 	"yanta/internal/db"
+	yantaevents "yanta/internal/events"
 	"yanta/internal/logger"
 	"yanta/internal/mcpbridge"
 	"yanta/internal/nativeinput"
 	"yanta/internal/quickcapture"
-	"yanta/internal/vault"
 	windowcfg "yanta/internal/window"
 )
 
@@ -228,6 +228,7 @@ func run() {
 		// it locally; in a `production`-tagged build debugMode is false and this
 		// flag takes effect, leaving only the app's own React context menus.
 		DefaultContextMenuDisabled: true,
+		EnableFileDrop:             true,
 	})
 
 	a.SetMainWindow(mainWindow)
@@ -396,6 +397,37 @@ func run() {
 		}
 		logger.Debug("Window close allowed, quitting")
 		wailsApp.Quit()
+	})
+
+	// WebView2 delivers OS file drops to the DOM, where BlockNote and Excalidraw
+	// handle them. WebKitGTK and WKWebView hand them to the native layer instead,
+	// so read and forward them here.
+	mainWindow.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		if runtimePkg.GOOS == "windows" {
+			return
+		}
+		target := e.Context().DropTargetDetails()
+		if target == nil {
+			logger.Error("files dropped without drop target details")
+			return
+		}
+		files := []asset.DroppedFile{}
+		for _, path := range e.Context().DroppedFiles() {
+			file, err := asset.ReadDroppedFile(path)
+			if err != nil {
+				logger.Warnf("rejected dropped file %s: %v", path, err)
+				wailsApp.Event.Emit(yantaevents.ToastEvent, map[string]any{
+					"type":    "warning",
+					"message": fmt.Sprintf("Couldn't add %s: %v", filepath.Base(path), err),
+				})
+				continue
+			}
+			files = append(files, file)
+		}
+		if len(files) == 0 {
+			return
+		}
+		wailsApp.Event.Emit(yantaevents.FilesDropped, map[string]any{"x": target.X, "y": target.Y, "files": files})
 	})
 
 	saveGeometry := func() {
@@ -595,30 +627,17 @@ func createCustomAssetHandler(assetService func() *asset.Service) application.Mi
 			hash := file[:dot]
 			ext := file[dot:]
 
-			if err := asset.ValidateHash(hash); err != nil {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			if err := asset.ValidateExtension(ext); err != nil {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-
-			v, verr := vault.New(vault.Config{})
-			if verr != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-
-			data, rerr := asset.ReadAsset(v, projectAlias, hash, ext)
-			if rerr != nil {
+			path, err := assetService().FilePath(projectAlias, hash, ext)
+			if err != nil {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 
 			w.Header().Set("Content-Type", asset.DetectMIME(ext))
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(data)
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			http.ServeFile(w, r, path)
 		})
 	}
 }
