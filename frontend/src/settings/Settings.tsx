@@ -216,17 +216,6 @@ const SettingsComponent: React.FC<SettingsProps> = ({ onNavigate, onRegisterTogg
 		[setOverrides, notifyError],
 	);
 
-	const handleLaunchAtStartupToggle = useCallback(
-		async (enabled: boolean) => {
-			try {
-				await setOverrides({ general: { launchAtStartup: enabled } });
-			} catch (err) {
-				notifyError(`Failed to save launch at startup setting: ${err}`);
-			}
-		},
-		[setOverrides, notifyError],
-	);
-
 	return (
 		<Layout
 			sidebarSections={sidebarSections}
@@ -296,11 +285,9 @@ const SettingsComponent: React.FC<SettingsProps> = ({ onNavigate, onRegisterTogg
 									keepInBackground={controller.keepInBackground}
 									startHidden={controller.startHidden}
 									linuxWindowMode={controller.linuxWindowMode}
-									launchAtStartup={overrides?.general?.launchAtStartup ?? false}
 									onKeepInBackgroundToggle={controller.handlers.handleKeepInBackgroundToggle}
 									onStartHiddenToggle={controller.handlers.handleStartHiddenToggle}
 									onLinuxWindowModeToggle={controller.handlers.handleLinuxWindowModeToggle}
-									onLaunchAtStartupToggle={handleLaunchAtStartupToggle}
 								/>
 							</div>
 

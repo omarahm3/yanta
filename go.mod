@@ -13,7 +13,6 @@ require (
 	github.com/sirupsen/logrus v1.9.4
 	github.com/stretchr/testify v1.11.1
 	github.com/wailsapp/wails/v3 v3.1.0
-	golang.design/x/hotkey v0.6.1
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.54.0
 )

@@ -60,7 +60,6 @@ const SECTION_ROWS: Record<SettingsSectionId, { title: string; description: stri
 		{ title: "Keep running in background", description: "closing window hides instead of quitting" },
 		{ title: "Start hidden", description: "launch minimized to background" },
 		{ title: "Frameless window", description: "remove window borders title bar linux" },
-		{ title: "Launch at startup", description: "autostart login boot mac windows" },
 	],
 	appearance: [
 		{ title: "Theme", description: "dark light system mode" },

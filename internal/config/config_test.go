@@ -572,3 +572,15 @@ func TestConfig_FeatureFlags(t *testing.T) {
 		assert.False(t, flags.Plugins)
 	})
 }
+
+func TestConfig_KeepInBackgroundOnEveryPlatform(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+
+	require.NoError(t, SetKeepInBackground(true))
+	require.NoError(t, SetStartHidden(true))
+	assert.True(t, GetKeepInBackground())
+	assert.True(t, GetStartHidden())
+}

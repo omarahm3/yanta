@@ -52,69 +52,31 @@ describe("EditorSection (MRG-363)", () => {
 	});
 });
 
-describe("GeneralSection launch at startup (MRG-363)", () => {
-	const mockLaunchToggle = vi.fn();
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it("renders launch at startup toggle on all platforms", () => {
+describe("GeneralSection background behaviour", () => {
+	const renderFor = (platform: string) =>
 		render(
 			<GeneralSection
-				systemInfo={{ app: { platform: "darwin" } } as never}
+				systemInfo={{ app: { platform } } as never}
 				keepInBackground={false}
 				startHidden={false}
 				linuxWindowMode="normal"
-				launchAtStartup={false}
 				onKeepInBackgroundToggle={vi.fn()}
 				onStartHiddenToggle={vi.fn()}
 				onLinuxWindowModeToggle={vi.fn()}
-				onLaunchAtStartupToggle={mockLaunchToggle}
 			/>,
 		);
 
-		expect(screen.getByText("Launch at startup")).toBeInTheDocument();
+	it.each(["darwin", "linux", "windows"])("renders the background toggles on %s", (platform) => {
+		renderFor(platform);
+
+		expect(screen.getByText("Keep running in background when closed")).toBeInTheDocument();
+		expect(screen.getByText("Start hidden in background")).toBeInTheDocument();
+		expect(screen.getAllByText(/launch YANTA again to restore/)).toHaveLength(2);
 	});
 
-	it("calls onLaunchAtStartupToggle when toggled", () => {
-		render(
-			<GeneralSection
-				systemInfo={{ app: { platform: "darwin" } } as never}
-				keepInBackground={false}
-				startHidden={false}
-				linuxWindowMode="normal"
-				launchAtStartup={false}
-				onKeepInBackgroundToggle={vi.fn()}
-				onStartHiddenToggle={vi.fn()}
-				onLinuxWindowModeToggle={vi.fn()}
-				onLaunchAtStartupToggle={mockLaunchToggle}
-			/>,
-		);
+	it("does not offer the unimplemented launch at startup toggle", () => {
+		renderFor("windows");
 
-		const toggle = screen.getByRole("switch");
-		fireEvent.click(toggle);
-
-		expect(mockLaunchToggle).toHaveBeenCalledWith(true);
-	});
-
-	it("shows platform-specific description for macOS", () => {
-		render(
-			<GeneralSection
-				systemInfo={{ app: { platform: "darwin" } } as never}
-				keepInBackground={false}
-				startHidden={false}
-				linuxWindowMode="normal"
-				launchAtStartup={false}
-				onKeepInBackgroundToggle={vi.fn()}
-				onStartHiddenToggle={vi.fn()}
-				onLinuxWindowModeToggle={vi.fn()}
-				onLaunchAtStartupToggle={vi.fn()}
-			/>,
-		);
-
-		expect(
-			screen.getByText(/Automatically start YANTA when you log in to your Mac/),
-		).toBeInTheDocument();
+		expect(screen.queryByText("Launch at startup")).not.toBeInTheDocument();
 	});
 });
