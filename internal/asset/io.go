@@ -4,7 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
+
+// writeMu serialises the dedup check and the rename so concurrent writers of
+// the same hash never race onto one destination: Windows refuses to rename over
+// a file another handle holds open.
+// ponytail: global lock, switch to per-path locks if asset write throughput matters.
+var writeMu sync.Mutex
 
 type VaultProvider interface {
 	AssetsPath(projectAlias string) string
@@ -38,6 +45,9 @@ func WriteAsset(vault VaultProvider, projectAlias string, data []byte, ext strin
 	filename := hash + ext
 	filePath := filepath.Join(assetsDir, filename)
 
+	writeMu.Lock()
+	defer writeMu.Unlock()
+
 	// Content-addressed dedup: an existing file with the same hash already holds
 	// identical bytes — UNLESS a previous write was torn (crash/ENOSPC mid-write).
 	// Verify the on-disk content still hashes to `hash`; if not, treat it as
@@ -54,16 +64,7 @@ func WriteAsset(vault VaultProvider, projectAlias string, data []byte, ext strin
 
 	if !alreadyExists {
 		if err := writeFileAtomic(filePath, data, 0644); err != nil {
-			// Content addressing makes concurrent writers of the SAME hash race for
-			// the same destination; on Windows the losing rename can fail with
-			// "Access denied" while the winner's identical bytes land correctly. If
-			// the file is now present and hashes right, that's a success, not a
-			// failure — swallow the rename error.
-			if existing, rerr := os.ReadFile(filePath); rerr == nil && ComputeHash(existing) == hash {
-				alreadyExists = true
-			} else {
-				return nil, fmt.Errorf("writing asset file: %w", err)
-			}
+			return nil, fmt.Errorf("writing asset file: %w", err)
 		}
 	}
 
