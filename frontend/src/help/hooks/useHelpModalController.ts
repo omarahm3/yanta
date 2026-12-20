@@ -131,9 +131,9 @@ export function useHelpModalController(): UseHelpModalControllerResult {
 	});
 
 	const allHotkeys = useMemo(() => {
-		if (pageName === "SETTINGS") return [];
+		if (!isOpen || pageName === "SETTINGS") return [];
 		return getRegisteredHotkeys().filter((h) => h.description && h.description !== "Toggle help");
-	}, [getRegisteredHotkeys, pageName]);
+	}, [getRegisteredHotkeys, pageName, isOpen]);
 
 	const sections: HelpSectionData[] = useMemo(() => {
 		const fromConfig = getHelpShortcutsFromMerged(shortcuts);
