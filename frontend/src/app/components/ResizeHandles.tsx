@@ -42,7 +42,8 @@ export const ResizeHandles: React.FC = () => {
 	useEffect(() => {
 		const checkEnvironment = async () => {
 			// Only add resize handles on Linux
-			if (!System.IsLinux()) {
+			const { OS } = await System.Environment();
+			if (OS !== "linux") {
 				setIsLinux(false);
 				return;
 			}
