@@ -3,10 +3,8 @@ package testutil
 
 import (
 	"database/sql"
-	"fmt"
-	"os"
+	"path/filepath"
 	"testing"
-	"time"
 	"yanta/internal/db"
 
 	_ "modernc.org/sqlite"
@@ -26,23 +24,7 @@ import (
 func SetupTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 
-	// Create a temporary file for the test database
-	// Replace slashes in test name to avoid path separator issues in subtests
-	testName := t.Name()
-	testName = fmt.Sprintf("%s-%s", testName[:min(len(testName), 10)], fmt.Sprintf("%d", time.Now().UnixNano()))
-	tmpfile, err := os.CreateTemp("", fmt.Sprintf("yanta-test-%s-*.db", testName))
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	tmpfile.Close()
-	dbPath := tmpfile.Name()
-
-	// Clean up the temp file and WAL files when the test completes
-	t.Cleanup(func() {
-		os.Remove(dbPath)
-		os.Remove(dbPath + "-wal")
-		os.Remove(dbPath + "-shm")
-	})
+	dbPath := filepath.Join(t.TempDir(), "test.db")
 
 	// Open the database using the standard OpenDB function
 	database, err := db.OpenDB(dbPath)

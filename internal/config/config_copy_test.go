@@ -11,8 +11,7 @@ import (
 
 func TestConfig_Get_ReturnsIsolatedCopy(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()

@@ -39,11 +39,14 @@ tasks:
 
   install-tools:
     summary: Install all required development tools (wails3 CLI + frontend deps)
+    vars:
+      WAILS_MOD:
+        sh: go list -m github.com/wailsapp/wails/v3
     cmds:
       - task: common:log:section
         vars:
           MSG: "Installing Development Tools"
-      - go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      - go install github.com/wailsapp/wails/v3/cmd/wails3@{{splitList " " .WAILS_MOD | last}}
       - task: frontend:install
         vars:
           FORCE_CI_INSTALL: "1"
@@ -287,7 +290,7 @@ tasks:
   # Examples:
   #   task test:all           - Run all tests (backend + frontend + lint)
   #   task test:backend       - Run backend tests with coverage
-  #   task test:frontend      - Run frontend typecheck
+  #   task test:frontend      - Run frontend typecheck + unit tests
   #   task test:lint          - Run all linters
   #   task test:backend:coverage-html - Generate HTML coverage report
   # ============================================================================

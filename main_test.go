@@ -11,13 +11,11 @@ import (
 
 func TestBuildSingleInstanceID(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	t.Run("stable for same root", func(t *testing.T) {
 		appRoot := filepath.Join(tempDir, "isolated-home")
-		cleanupRoot := testenv.SetTestAppHome(t, appRoot)
-		defer cleanupRoot()
+		testenv.SetTestAppHome(t, appRoot)
 
 		id1 := buildSingleInstanceID()
 		id2 := buildSingleInstanceID()
@@ -26,13 +24,11 @@ func TestBuildSingleInstanceID(t *testing.T) {
 	})
 
 	t.Run("different roots produce different IDs", func(t *testing.T) {
-		cleanupRootA := testenv.SetTestAppHome(t, filepath.Join(tempDir, "home-a"))
+		testenv.SetTestAppHome(t, filepath.Join(tempDir, "home-a"))
 		idA := buildSingleInstanceID()
-		cleanupRootA()
 
-		cleanupRootB := testenv.SetTestAppHome(t, filepath.Join(tempDir, "home-b"))
+		testenv.SetTestAppHome(t, filepath.Join(tempDir, "home-b"))
 		idB := buildSingleInstanceID()
-		cleanupRootB()
 
 		assert.NotEqual(t, idA, idB)
 	})

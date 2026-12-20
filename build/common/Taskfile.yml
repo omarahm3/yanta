@@ -95,8 +95,10 @@ tasks:
     internal: true
     silent: true
     vars:
-      VERSION: "v3.0.0-alpha2.117"
-      INSTALL: "go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117"
+      WAILS_MOD:
+        sh: go list -m github.com/wailsapp/wails/v3
+      VERSION: '{{splitList " " .WAILS_MOD | last}}'
+      INSTALL: 'go install github.com/wailsapp/wails/v3/cmd/wails3@{{.VERSION}}'
     cmds:
     # Binding output is only compatible when the CLI matches the runtime in go.mod.
     # Task runs commands through its own POSIX shell on every OS, so PowerShell

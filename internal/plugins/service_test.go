@@ -20,8 +20,7 @@ import (
 
 func TestService_ListInstalledAndState(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -64,8 +63,7 @@ capabilities = ["commands", "sidebar"]
 
 func TestService_ListInstalledReportsManifestErrors(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -83,8 +81,7 @@ func TestService_ListInstalledReportsManifestErrors(t *testing.T) {
 
 func TestService_ListInstalledReportsIncompatibleAPI(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -111,8 +108,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromDirectory(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -153,8 +149,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromDirectoryValidation(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -243,8 +238,7 @@ capabilities = []
 
 func TestService_UninstallRemovesPluginFilesAndState(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -296,8 +290,7 @@ capabilities = ["commands"]
 
 func TestService_UninstallUnknownPlugin(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -310,8 +303,7 @@ func TestService_UninstallUnknownPlugin(t *testing.T) {
 
 func TestService_SetPluginEnabledUnknownPlugin(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -324,8 +316,7 @@ func TestService_SetPluginEnabledUnknownPlugin(t *testing.T) {
 
 func TestService_CommunityPluginsMode(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -338,8 +329,7 @@ func TestService_CommunityPluginsMode(t *testing.T) {
 
 func TestService_ListInstalledDisablesPluginWithMissingBuildMetadata(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -366,8 +356,7 @@ capabilities = ["commands"]
 
 func TestService_ReadPluginEntrypointFromSignedPackage(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -406,8 +395,7 @@ capabilities = ["commands"]
 
 func TestService_ReadPluginEntrypointFromLocalPlugin(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -435,8 +423,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromPackageSigned(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -482,8 +469,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromPackageRejectsUntrustedSigner(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -513,8 +499,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromPackageRejectsTamperedPackage(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -663,12 +648,10 @@ func writePluginBuildMetadata(t *testing.T, pluginDir string, bundledPackages []
 
 func TestService_PluginDirectoryFollowsAppRoot(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	appRoot := filepath.Join(tempDir, "isolated-home")
-	cleanupAppRoot := testenv.SetTestAppHome(t, appRoot)
-	defer cleanupAppRoot()
+	testenv.SetTestAppHome(t, appRoot)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())

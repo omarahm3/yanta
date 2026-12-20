@@ -13,8 +13,7 @@ import (
 
 func TestGetVaultPath(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	resetConfig()
 
@@ -40,8 +39,7 @@ func TestGetVaultPath(t *testing.T) {
 
 func TestGetDatabasePath(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	resetConfig()
 
@@ -67,8 +65,7 @@ func TestGetDatabasePath(t *testing.T) {
 
 func TestGetLogsPath(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	resetConfig()
 
@@ -94,8 +91,7 @@ func TestGetLogsPath(t *testing.T) {
 
 func TestGetLogsPath_WithEnvVar(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	resetConfig()
 
@@ -104,8 +100,7 @@ func TestGetLogsPath_WithEnvVar(t *testing.T) {
 
 	t.Run("logs follow YANTA_HOME when set", func(t *testing.T) {
 		envDir := filepath.Join(tempDir, "isolated-dev")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
-		defer cleanupEnv()
+		testenv.SetTestAppHome(t, envDir)
 
 		logsPath := GetLogsPath()
 		expectedPath := filepath.Join(envDir, "logs")
@@ -115,14 +110,14 @@ func TestGetLogsPath_WithEnvVar(t *testing.T) {
 	t.Run("logs return to home directory when env var unset", func(t *testing.T) {
 		// Set and then unset the env var
 		envDir := filepath.Join(tempDir, "isolated-dev")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
+		testenv.SetTestAppHome(t, envDir)
 
 		// Verify it's set
 		logsPath := GetLogsPath()
 		assert.Equal(t, filepath.Join(envDir, "logs"), logsPath)
 
 		// Now unset it
-		cleanupEnv()
+		testenv.SetTestAppHome(t, "")
 
 		// Should return to home directory
 		logsPath = GetLogsPath()
@@ -133,8 +128,7 @@ func TestGetLogsPath_WithEnvVar(t *testing.T) {
 
 func TestGetConfigPath(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	t.Run("config in home directory when env var not set", func(t *testing.T) {
 		configPath := GetConfigPath()
@@ -144,8 +138,7 @@ func TestGetConfigPath(t *testing.T) {
 
 	t.Run("config follows YANTA_HOME when set", func(t *testing.T) {
 		envDir := filepath.Join(tempDir, "isolated-dev")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
-		defer cleanupEnv()
+		testenv.SetTestAppHome(t, envDir)
 
 		configPath := GetConfigPath()
 		expectedPath := filepath.Join(envDir, "config.toml")

@@ -48,7 +48,7 @@ jobs:
       run: go install github.com/go-task/task/v3/cmd/task@latest
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Install frontend dependencies
       run: npm ci
@@ -98,7 +98,7 @@ jobs:
           pkg-config
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Install frontend dependencies
       run: npm ci
@@ -153,7 +153,7 @@ jobs:
           pkg-config
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Install frontend dependencies
       run: npm ci
@@ -227,7 +227,7 @@ jobs:
       run: go install github.com/go-task/task/v3/cmd/task@latest
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Build application
       run: task build
