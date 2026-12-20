@@ -193,10 +193,6 @@ func Init() error {
 			cfg.AppScale = 1.0
 		}
 
-		if cfg.Backup.MaxBackups == 0 {
-			cfg.Backup.MaxBackups = 10
-		}
-
 		logrus.WithFields(logrus.Fields{
 			"tooltip_hints": resolveFeatureFlag(cfg.FeatureFlags.TooltipHints, "YANTA_ENABLE_TOOLTIP_HINTS"),
 			"app_monitor":   resolveFeatureFlag(cfg.FeatureFlags.AppMonitor, "YANTA_ENABLE_APP_MONITOR"),
