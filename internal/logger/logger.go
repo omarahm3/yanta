@@ -34,24 +34,18 @@ var (
 )
 
 type Config struct {
-	Level      string
-	LogFile    string
-	LogDir     string
-	MaxSize    int64
-	MaxBackups int
-	MaxAge     int
-	Compress   bool
+	Level   string
+	LogFile string
+	LogDir  string
+	MaxSize int64
 }
 
 func DefaultConfig() *Config {
 	return &Config{
-		Level:      "info",
-		LogFile:    "yanta.log",
-		LogDir:     paths.GetLogsPath(),
-		MaxSize:    10 * 1024 * 1024,
-		MaxBackups: 3,
-		MaxAge:     28,
-		Compress:   true,
+		Level:   "info",
+		LogFile: "yanta.log",
+		LogDir:  paths.GetLogsPath(),
+		MaxSize: 10 * 1024 * 1024,
 	}
 }
 
@@ -96,19 +90,30 @@ func Init(config *Config) error {
 	var writers []io.Writer
 
 	if config.LogFile != "" {
-		if err := os.MkdirAll(config.LogDir, 0o755); err != nil {
+		if err := os.MkdirAll(config.LogDir, 0o700); err != nil {
 			writeEmergencyLog(config.LogDir, fmt.Sprintf("Failed to create log directory: %v", err))
 			return fmt.Errorf("creating log directory %s: %w", config.LogDir, err)
 		}
 
 		logFilePath := filepath.Join(config.LogDir, config.LogFile)
-		file, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+		// ponytail: rotates only at startup; size-based in-process rotation (lumberjack) if single sessions outgrow MaxSize
+		if info, err := os.Stat(logFilePath); err == nil && config.MaxSize > 0 && info.Size() >= config.MaxSize {
+			if err := os.Rename(logFilePath, logFilePath+".1"); err != nil {
+				return fmt.Errorf("rotating log file: %w", err)
+			}
+		}
+
+		file, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			writeEmergencyLog(
 				config.LogDir,
 				fmt.Sprintf("Failed to open log file %s: %v", logFilePath, err),
 			)
 			return fmt.Errorf("opening log file %s: %w", logFilePath, err)
+		}
+		if err := file.Chmod(0o600); err != nil {
+			file.Close()
+			return fmt.Errorf("chmod log file: %w", err)
 		}
 
 		logFile = file // Store globally for cleanup
@@ -157,7 +162,7 @@ func Close() error {
 
 func writeEmergencyLog(logDir, message string) {
 	emergencyPath := filepath.Join(logDir, "emergency.log")
-	f, err := os.OpenFile(emergencyPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+	f, err := os.OpenFile(emergencyPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return
 	}
