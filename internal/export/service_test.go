@@ -62,6 +62,10 @@ func (m *mockVaultProvider) AssetsPath(projectAlias string) string {
 	return filepath.Join(m.rootPath, "assets", projectAlias)
 }
 
+func (m *mockVaultProvider) EnsureProjectDir(projectAlias string) error {
+	return os.MkdirAll(m.AssetsPath(projectAlias), 0755)
+}
+
 func mustMarshalContent(content []document.BlockNoteContent) json.RawMessage {
 	data, err := json.Marshal(content)
 	if err != nil {
@@ -504,4 +508,49 @@ func TestService_ExportCanvasImage_Validation(t *testing.T) {
 		_, statErr := os.Stat(outputPath)
 		assert.True(t, os.IsNotExist(statErr), "no file should be written for an oversized payload")
 	})
+
+	t.Run("rejects non-image extension", func(t *testing.T) {
+		outputPath := filepath.Join(t.TempDir(), "x.desktop")
+		err := service.ExportCanvasImage(ctx, ExportImageRequest{
+			OutputPath: outputPath,
+			Data:       base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nrest")),
+		})
+		assert.Error(t, err)
+		_, statErr := os.Stat(outputPath)
+		assert.True(t, os.IsNotExist(statErr))
+	})
+
+	t.Run("rejects non-PNG bytes for .png", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "nested")
+		outputPath := filepath.Join(dir, "x.png")
+		err := service.ExportCanvasImage(ctx, ExportImageRequest{
+			OutputPath: outputPath,
+			Data:       base64.StdEncoding.EncodeToString([]byte("[Desktop Entry]")),
+		})
+		assert.Error(t, err)
+		_, statErr := os.Stat(dir)
+		assert.True(t, os.IsNotExist(statErr))
+	})
+
+	t.Run("rejects non-SVG bytes for .svg", func(t *testing.T) {
+		outputPath := filepath.Join(t.TempDir(), "x.svg")
+		err := service.ExportCanvasImage(ctx, ExportImageRequest{
+			OutputPath: outputPath,
+			Data:       base64.StdEncoding.EncodeToString([]byte("#!/bin/sh")),
+		})
+		assert.Error(t, err)
+		_, statErr := os.Stat(outputPath)
+		assert.True(t, os.IsNotExist(statErr))
+	})
+}
+
+func TestService_ExportToPDF_RejectsNonPDFOutputPath(t *testing.T) {
+	service, _, _ := setupServiceTest(t)
+
+	err := service.ExportToPDF(context.Background(), ExportRequest{
+		DocumentPath: "projects/@test/doc-123.json",
+		OutputPath:   filepath.Join(t.TempDir(), "evil.sh"),
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".pdf")
 }

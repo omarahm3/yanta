@@ -92,6 +92,36 @@ describe("useDocumentExports flush", () => {
 		);
 	});
 
+	it("appends the extension when the dialog returns a bare path", async () => {
+		saveFileMock.mockResolvedValueOnce("/tmp/notes").mockResolvedValueOnce("/tmp/notes");
+		const result = render(async () => {});
+
+		await act(async () => {
+			await result.current.handleExportToMarkdown();
+			await result.current.handleExportToPDF();
+		});
+
+		expect(exportDocumentMock).toHaveBeenCalledWith(
+			expect.objectContaining({ OutputPath: "/tmp/notes.md" }),
+		);
+		expect(exportToPDFMock).toHaveBeenCalledWith(
+			expect.objectContaining({ OutputPath: "/tmp/notes.pdf" }),
+		);
+	});
+
+	it("keeps an existing extension regardless of case", async () => {
+		saveFileMock.mockResolvedValueOnce("/tmp/Notes.PDF");
+		const result = render(async () => {});
+
+		await act(async () => {
+			await result.current.handleExportToPDF();
+		});
+
+		expect(exportToPDFMock).toHaveBeenCalledWith(
+			expect.objectContaining({ OutputPath: "/tmp/Notes.PDF" }),
+		);
+	});
+
 	it("aborts the export when the flush fails", async () => {
 		const result = render(async () => {
 			throw new Error("Save failed");
