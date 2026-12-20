@@ -785,10 +785,9 @@ func writeRepoFile(t *testing.T, root, rel, content string) {
 	require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 }
 
-// The heal is driven by the allowlist, not .gitignore: a stray tracked file
-// outside SyncPaths is untracked even though nothing ignores it, while vault
-// content and .gitignore stay.
-func TestUntrackNonAllowlisted(t *testing.T) {
+// Only machine-local junk YANTA used to commit is untracked; user files outside
+// the vault (README.md, docs/, stray.txt) stay tracked.
+func TestUntrackLocalJunk(t *testing.T) {
 	skipIfNoGit(t)
 	ctx := context.Background()
 	service := NewService()
@@ -798,22 +797,26 @@ func TestUntrackNonAllowlisted(t *testing.T) {
 	configureGitUser(t, dir)
 
 	writeRepoFile(t, dir, "vault/note.json", "{}")
-	writeRepoFile(t, dir, "vault/sub/deep.json", "{}")
-	writeRepoFile(t, dir, ".gitignore", "yanta.db*\n")
+	writeRepoFile(t, dir, ".gitignore", "node_modules/\n")
+	writeRepoFile(t, dir, "README.md", "# notes")
+	writeRepoFile(t, dir, "docs/guide.md", "guide")
+	writeRepoFile(t, dir, "stray.txt", "hand-added, not ignored")
 	writeRepoFile(t, dir, "backups/snap/d.json", "{}")
 	writeRepoFile(t, dir, "graphics-startup.marker", "x")
-	writeRepoFile(t, dir, "stray.txt", "hand-added, not ignored")
+	writeRepoFile(t, dir, "yanta.db", "sqlite")
 	require.NoError(t, service.AddAll(ctx, dir))
 	require.NoError(t, service.Commit(ctx, dir, "mixed tracked set"))
 
-	n, err := service.UntrackNonAllowlisted(ctx, dir)
+	n, err := service.UntrackLocalJunk(ctx, dir)
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
 
 	assert.ElementsMatch(t, []string{
 		".gitignore",
+		"README.md",
+		"docs/guide.md",
+		"stray.txt",
 		"vault/note.json",
-		"vault/sub/deep.json",
 	}, gitTracked(t, dir))
 }
 
@@ -891,4 +894,142 @@ func TestGetDiffNameStatus(t *testing.T) {
 	}
 	assert.Equal(t, "A", statusMap["vault/projects/@test/doc-2.json"])
 	assert.Equal(t, "M", statusMap["vault/projects/@test/doc-1.json"])
+}
+
+func TestNewGitCmd_StripsRepoRedirectEnv(t *testing.T) {
+	t.Setenv("GIT_DIR", "/nonexistent/other/.git")
+	t.Setenv("GIT_WORK_TREE", "/nonexistent/other")
+	t.Setenv("GIT_INDEX_FILE", "/nonexistent/other/.git/index")
+
+	cmd := NewService().newGitCmd(context.Background(), t.TempDir(), "status")
+
+	for _, e := range cmd.Env {
+		for _, p := range []string{"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE="} {
+			assert.False(t, strings.HasPrefix(e, p), "inherited %s leaked into git env: %s", p, e)
+		}
+	}
+	assert.Contains(t, cmd.Env, "GIT_TERMINAL_PROMPT=0")
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+}
+
+func gitSSHCommandEnv(env []string) []string {
+	var out []string
+	for _, e := range env {
+		if strings.HasPrefix(e, "GIT_SSH_COMMAND=") {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestNewGitCmd_RespectsUserSSHConfig(t *testing.T) {
+	t.Run("GIT_SSH set", func(t *testing.T) {
+		unsetEnvForTest(t, "GIT_SSH_COMMAND")
+		t.Setenv("GIT_SSH", "plink.exe")
+
+		cmd := NewService().newGitCmd(context.Background(), t.TempDir(), "status")
+		assert.Empty(t, gitSSHCommandEnv(cmd.Env))
+	})
+
+	t.Run("core.sshCommand set in repo", func(t *testing.T) {
+		skipIfNoGit(t)
+		unsetEnvForTest(t, "GIT_SSH_COMMAND")
+		unsetEnvForTest(t, "GIT_SSH")
+		ctx := context.Background()
+		service := NewService()
+
+		withSSH := t.TempDir()
+		require.NoError(t, runGit(ctx, withSSH, "init"))
+		require.NoError(t, runGit(ctx, withSSH, "config", "core.sshCommand", "ssh -i k"))
+		assert.Empty(t, gitSSHCommandEnv(service.newGitCmd(ctx, withSSH, "status").Env))
+
+		plain := t.TempDir()
+		require.NoError(t, runGit(ctx, plain, "init"))
+		assert.Equal(t, []string{"GIT_SSH_COMMAND=ssh -o BatchMode=yes"},
+			gitSSHCommandEnv(service.newGitCmd(ctx, plain, "status").Env))
+	})
+}
+
+func TestRefArgsRejectOptionLikeValues(t *testing.T) {
+	skipIfNoGit(t)
+	ctx := context.Background()
+	service := NewService()
+
+	remoteDir := t.TempDir()
+	require.NoError(t, runGit(ctx, "", "init", "--bare", remoteDir))
+	dir := t.TempDir()
+	require.NoError(t, service.Init(ctx, dir))
+	configureGitUser(t, dir)
+	require.NoError(t, service.SetRemote(ctx, dir, "origin", remoteDir))
+	writeRepoFile(t, dir, "vault/a.json", "{}")
+	require.NoError(t, service.AddAll(ctx, dir))
+	require.NoError(t, service.Commit(ctx, dir, "first"))
+
+	marker := filepath.Join(t.TempDir(), "pwned")
+	errs := map[string]error{
+		"push branch":      service.Push(ctx, dir, "origin", "--force"),
+		"pull rebase":      service.PullRebase(ctx, dir, "origin", "--upload-pack=touch "+marker),
+		"pull remote":      service.Pull(ctx, dir, "--upload-pack=touch "+marker, "master"),
+		"fetch remote":     service.Fetch(ctx, dir, "--upload-pack=touch "+marker),
+		"ahead/behind ref": aheadBehindErr(service.GetAheadBehind(ctx, dir, "--all")),
+	}
+	for name, err := range errs {
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "must not start with '-'", name)
+	}
+	assert.NoFileExists(t, marker)
+}
+
+func aheadBehindErr(_ *AheadBehind, err error) error { return err }
+
+func TestPullRebaseAbortsWhenKilledMidRebase(t *testing.T) {
+	skipIfNoGit(t)
+	ctx := context.Background()
+	service := NewService()
+
+	remoteDir := t.TempDir()
+	require.NoError(t, runGit(ctx, "", "init", "--bare", remoteDir))
+
+	cloneA := t.TempDir()
+	require.NoError(t, service.Init(ctx, cloneA))
+	configureGitUser(t, cloneA)
+	require.NoError(t, service.SetRemote(ctx, cloneA, "origin", remoteDir))
+	writeRepoFile(t, cloneA, "vault/a.json", "{}")
+	require.NoError(t, service.AddAll(ctx, cloneA))
+	require.NoError(t, service.Commit(ctx, cloneA, "first"))
+	branch, err := service.GetCurrentBranch(ctx, cloneA)
+	require.NoError(t, err)
+	require.NoError(t, runGit(ctx, cloneA, "push", "-u", "origin", branch))
+
+	cloneB := t.TempDir()
+	require.NoError(t, runGit(ctx, "", "clone", remoteDir, cloneB))
+	configureGitUser(t, cloneB)
+	writeRepoFile(t, cloneB, "vault/b.json", "{}")
+	require.NoError(t, service.AddAll(ctx, cloneB))
+	require.NoError(t, service.Commit(ctx, cloneB, "from B"))
+	require.NoError(t, service.Push(ctx, cloneB, "origin", branch))
+
+	writeRepoFile(t, cloneA, "vault/a2.json", "{}")
+	require.NoError(t, service.AddAll(ctx, cloneA))
+	require.NoError(t, service.Commit(ctx, cloneA, "local on A"))
+
+	// The hook's parent is the `git rebase` that `git pull` spawned; killing it
+	// leaves .git/rebase-merge behind exactly like a killed pull.
+	writeRepoFile(t, cloneA, ".git/hooks/post-checkout", "#!/bin/sh\nkill -9 $PPID\n")
+	require.NoError(t, os.Chmod(filepath.Join(cloneA, ".git", "hooks", "post-checkout"), 0o755))
+
+	require.Error(t, service.PullRebase(ctx, cloneA, "origin", branch))
+
+	assert.Equal(t, "", service.InProgressOperation(cloneA), "repo must not be left mid-rebase")
+	current, err := service.GetCurrentBranch(ctx, cloneA)
+	require.NoError(t, err)
+	assert.Equal(t, branch, current, "HEAD must be back on the branch, not detached")
+	log, err := getGitLog(cloneA)
+	require.NoError(t, err)
+	assert.Contains(t, log, "local on A")
 }
