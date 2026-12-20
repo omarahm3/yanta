@@ -1,7 +1,9 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 import type * as React from "react";
+import { useEffect } from "react";
 
+import { useDialogStore } from "../stores/dialog.store";
 import { cn } from "../utils/cn";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -38,6 +40,15 @@ function DialogOverlay({
 	);
 }
 
+function DialogOpenRegistration() {
+	useEffect(() => {
+		const { openDialog, closeDialog } = useDialogStore.getState();
+		openDialog();
+		return closeDialog;
+	}, []);
+	return null;
+}
+
 function DialogContent({
 	className,
 	children,
@@ -59,6 +70,7 @@ function DialogContent({
 				)}
 				{...props}
 			>
+				<DialogOpenRegistration />
 				{children}
 				{showCloseButton && (
 					<DialogPrimitive.Close

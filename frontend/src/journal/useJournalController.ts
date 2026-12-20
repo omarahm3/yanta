@@ -331,21 +331,16 @@ export function useJournalController({
 		notifyError,
 	]);
 
-	// Escape handler for clearing selection or closing dialog
 	useEffect(() => {
 		const handleEsc = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				if (confirmDialog.isOpen) {
-					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-				} else if (selectedIdsRef.current.size > 0 && useDialogStore.getState().openCount === 0) {
-					// Modals handle their own Escape; never clear the selection behind them.
-					clearSelection();
-				}
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if (selectedIdsRef.current.size > 0 && useDialogStore.getState().openCount === 0) {
+				clearSelection();
 			}
 		};
 		window.addEventListener("keydown", handleEsc);
 		return () => window.removeEventListener("keydown", handleEsc);
-	}, [clearSelection, confirmDialog.isOpen]);
+	}, [clearSelection]);
 
 	const goToPrevDay = useCallback(() => {
 		setDate(addDaysLocalString(date, -1));

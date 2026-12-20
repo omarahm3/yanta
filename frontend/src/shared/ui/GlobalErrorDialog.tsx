@@ -110,7 +110,8 @@ export const GlobalErrorDialog: React.FC = () => {
 							</p>
 							<ol className="flex flex-col gap-1.5">
 								{error.suggestions.map((suggestion, index) => (
-									<li key={suggestion} className="flex gap-2 text-sm text-text">
+									// biome-ignore lint/suspicious/noArrayIndexKey: suggestions may repeat, index is necessary
+									<li key={`${index}-${suggestion}`} className="flex gap-2 text-sm text-text">
 										<span className="select-none text-text-dim">{index + 1}.</span>
 										<span>{suggestion}</span>
 									</li>

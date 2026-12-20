@@ -1,8 +1,10 @@
 import type React from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useDialog } from "../stores/dialog.store";
 import { cn } from "../utils/cn";
 
 export interface HotkeyInputProps {
+	label: string;
 	value: string;
 	onChange: (hotkey: string) => void;
 	disabled?: boolean;
@@ -11,10 +13,11 @@ export interface HotkeyInputProps {
 }
 
 /**
- * Modern hotkey input - click to focus, press keys to set the hotkey immediately,
- * Esc to cancel capturing.
+ * Modern hotkey input - click or press Enter/Space to start capturing, press keys
+ * to set the hotkey immediately, Esc to cancel capturing.
  */
 export const HotkeyInput: React.FC<HotkeyInputProps> = ({
+	label,
 	value,
 	onChange,
 	disabled = false,
@@ -22,6 +25,13 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
 	className,
 }) => {
 	const [isCapturing, setIsCapturing] = useState(false);
+	const { openDialog, closeDialog } = useDialog();
+
+	useEffect(() => {
+		if (!isCapturing) return;
+		openDialog();
+		return closeDialog;
+	}, [isCapturing, openDialog, closeDialog]);
 
 	const buildHotkeyString = useCallback((e: React.KeyboardEvent): string | null => {
 		const parts: string[] = [];
@@ -54,6 +64,15 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
 	const handleKeyDown = useCallback(
 		(e: React.KeyboardEvent) => {
 			if (disabled) return;
+			if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) return;
+
+			if (!isCapturing) {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					setIsCapturing(true);
+				}
+				return;
+			}
 
 			e.preventDefault();
 			e.stopPropagation();
@@ -69,14 +88,8 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
 				setIsCapturing(false);
 			}
 		},
-		[disabled, onChange, buildHotkeyString],
+		[disabled, isCapturing, onChange, buildHotkeyString],
 	);
-
-	const handleFocus = useCallback(() => {
-		if (!disabled) {
-			setIsCapturing(true);
-		}
-	}, [disabled]);
 
 	const handleBlur = useCallback(() => {
 		setIsCapturing(false);
@@ -86,9 +99,13 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
 
 	return (
 		<div
+			role="button"
+			aria-label={`Shortcut for ${label}: ${value || "not set"}`}
 			tabIndex={disabled ? -1 : 0}
 			onKeyDown={handleKeyDown}
-			onFocus={handleFocus}
+			onClick={() => {
+				if (!disabled) setIsCapturing(true);
+			}}
 			onBlur={handleBlur}
 			className={cn(
 				"px-3 py-2 rounded border font-mono text-sm cursor-pointer select-none transition-all",

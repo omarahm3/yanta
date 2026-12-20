@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useDialogStore } from "../../shared/stores/dialog.store";
 import type { NavigationState, PageName } from "../../shared/types";
 
 const LEADER = "g";
@@ -51,6 +52,10 @@ export function useLeaderKeys({ onNavigate, enabled = true }: UseLeaderKeysOptio
 
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+				disarm();
+				return;
+			}
+			if (useDialogStore.getState().openCount > 0) {
 				disarm();
 				return;
 			}
