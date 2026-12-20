@@ -34,4 +34,5 @@ export const System = {
 	IsMac: vi.fn(() => false),
 	IsWindows: vi.fn(() => true),
 	IsLinux: vi.fn(() => false),
+	Environment: vi.fn(() => Promise.resolve({ OS: "windows" })),
 };

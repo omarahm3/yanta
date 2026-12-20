@@ -107,7 +107,7 @@ install_arch() {
     print_info "Installing Yanta for Arch Linux..."
     
     local missing_deps=()
-    for dep in gtk3 webkit2gtk-4.1; do
+    for dep in gtk4 webkitgtk-6.0 wl-clipboard xclip; do
         if ! pacman -Qi "$dep" >/dev/null 2>&1; then
             missing_deps+=("$dep")
         fi
@@ -140,7 +140,7 @@ install_ubuntu() {
     print_info "Updating package cache..."
     $SUDO apt-get update -qq
     
-    local deps=(libgtk-3-0 libwebkit2gtk-4.1-0)
+    local deps=(libgtk-4-1 libwebkitgtk-6.0-4 wl-clipboard xclip)
     local missing_deps=()
     
     for dep in "${deps[@]}"; do

@@ -173,3 +173,37 @@ func AssetExists(vault VaultProvider, projectAlias, hash, ext string) (bool, err
 
 	return true, nil
 }
+
+type DroppedFile struct {
+	Name    string `json:"name"`
+	MIME    string `json:"mime"`
+	DataURL string `json:"dataURL"`
+}
+
+// ReadDroppedFile reads a file dropped from the OS onto the window, accepting
+// only what Upload would store, so the webview never gets a general file reader.
+func ReadDroppedFile(path string) (DroppedFile, error) {
+	ext := NormalizeExtension(filepath.Ext(path))
+	if !ImageExtensions[ext] {
+		return DroppedFile{}, fmt.Errorf("unsupported file type: %q", ext)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return DroppedFile{}, fmt.Errorf("stat dropped file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return DroppedFile{}, fmt.Errorf("not a regular file")
+	}
+	if info.Size() == 0 {
+		return DroppedFile{}, fmt.Errorf("file is empty")
+	}
+	if info.Size() > MaxAssetBytes {
+		return DroppedFile{}, fmt.Errorf("file too large: max 10MB")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return DroppedFile{}, fmt.Errorf("reading dropped file: %w", err)
+	}
+	mime := DetectMIME(ext)
+	return DroppedFile{Name: filepath.Base(path), MIME: mime, DataURL: EncodeDataURL(mime, data)}, nil
+}

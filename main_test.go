@@ -11,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"yanta/internal/asset"
 	"yanta/internal/testenv"
+	"yanta/internal/vault"
 )
 
 func TestBuildSingleInstanceID(t *testing.T) {
@@ -88,4 +90,39 @@ func TestWriteStartupErrorReturnsLogPath(t *testing.T) {
 	data, err := os.ReadFile(path)
 	assert.NoError(t, err)
 	assert.Contains(t, string(data), "boom")
+}
+
+func TestCustomAssetHandler(t *testing.T) {
+	testenv.SetTestAppHome(t, t.TempDir())
+	v, err := vault.New(vault.Config{})
+	require.NoError(t, err)
+
+	pngData := []byte("\x89PNG\r\n\x1a\nfake-png-body")
+	svgInfo, err := asset.WriteAsset(v, "@proj", []byte(`<svg><script>alert(1)</script></svg>`), ".svg")
+	require.NoError(t, err)
+	pngInfo, err := asset.WriteAsset(v, "@proj", pngData, ".png")
+	require.NoError(t, err)
+
+	service := asset.NewService(asset.ServiceConfig{Vault: v})
+	handler := createCustomAssetHandler(func() *asset.Service { return service })(http.NotFoundHandler())
+
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	assert.Equal(t, http.StatusNotFound, get("/assets/@proj/"+svgInfo.Hash+".svg").Code)
+	assert.Equal(t, http.StatusNotFound, get("/assets/@P!x/"+pngInfo.Hash+".png").Code)
+	missing := get("/assets/@proj/" + strings.Repeat("a", 64) + ".png")
+	assert.Equal(t, http.StatusNotFound, missing.Code)
+	assert.Empty(t, missing.Header().Get("Cache-Control"))
+
+	rec := get("/assets/@proj/" + pngInfo.Hash + ".png")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	assert.Contains(t, rec.Header().Get("Content-Security-Policy"), "sandbox")
+	assert.Equal(t, "public, max-age=31536000, immutable", rec.Header().Get("Cache-Control"))
+	assert.Equal(t, pngData, rec.Body.Bytes())
 }

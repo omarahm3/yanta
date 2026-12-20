@@ -3,12 +3,14 @@ package system
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"yanta/internal/asset"
 )
@@ -20,6 +22,10 @@ var preferredImageMIMEs = []string{"image/png", "image/jpeg", "image/webp", "ima
 // asset.MaxAssetBytes), so reading past that only risks exhausting memory on a
 // hostile/huge bitmap — reject it instead.
 const maxClipboardImageBytes = asset.MaxAssetBytes
+
+const clipboardReadTimeout = 5 * time.Second
+
+var errClipboardImageTooLarge = errors.New("clipboard image too large")
 
 // ReadClipboardImage returns the current clipboard image as a data URL
 // (data:<mime>;base64,<data>), or an empty string when the clipboard holds no
@@ -36,21 +42,25 @@ func (s *Service) ReadClipboardImage(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("no clipboard tool found; install wl-clipboard (Wayland) or xclip (X11)")
 	}
 
-	// Read the types the clipboard actually offers rather than blind-probing a
-	// fixed list; fall back to the preferred list if the listing fails.
-	mimes := pickImageMIMEs(listClipboardTypes(ctx, reader))
-	if len(mimes) == 0 {
-		mimes = preferredImageMIMEs
+	ctx, cancel := context.WithTimeout(ctx, clipboardReadTimeout)
+	defer cancel()
+	return readClipboardImage(ctx, reader)
+}
+
+// readClipboardImage reads the types the clipboard actually offers and probes
+// the fixed preferred list only when the listing itself fails.
+func readClipboardImage(ctx context.Context, reader *clipboardTool) (string, error) {
+	mimes := preferredImageMIMEs
+	if offered, err := listClipboardTypes(ctx, reader); err == nil {
+		mimes = pickImageMIMEs(offered)
 	}
 
 	for _, mime := range mimes {
 		out, err := readClipboardBounded(ctx, reader, mime)
-		if err != nil {
-			// non-zero exit = type not on clipboard, or the payload was oversized;
-			// either way skip this type and try the next.
-			continue
+		if errors.Is(err, errClipboardImageTooLarge) {
+			return "", err
 		}
-		if len(out) == 0 {
+		if err != nil || len(out) == 0 {
 			continue
 		}
 		return fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(out)), nil
@@ -85,7 +95,7 @@ func readClipboardBounded(ctx context.Context, reader *clipboardTool, mime strin
 
 	switch {
 	case overflow:
-		return nil, fmt.Errorf("clipboard image exceeds %d bytes", int64(maxClipboardImageBytes))
+		return nil, fmt.Errorf("%w: exceeds %d bytes", errClipboardImageTooLarge, int64(maxClipboardImageBytes))
 	case readErr != nil:
 		return nil, readErr
 	case waitErr != nil:
@@ -132,12 +142,11 @@ func clipboardReader() *clipboardTool {
 	return nil
 }
 
-// listClipboardTypes returns the MIME types the clipboard currently offers,
-// or nil when the listing fails (tool missing the flag, empty clipboard, ...).
-func listClipboardTypes(ctx context.Context, reader *clipboardTool) []string {
+// listClipboardTypes returns the MIME types the clipboard currently offers.
+func listClipboardTypes(ctx context.Context, reader *clipboardTool) ([]string, error) {
 	out, err := exec.CommandContext(ctx, reader.tool, reader.listArgs...).Output()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("listing clipboard types: %w", err)
 	}
 	var types []string
 	for _, line := range strings.Split(string(out), "\n") {
@@ -145,7 +154,7 @@ func listClipboardTypes(ctx context.Context, reader *clipboardTool) []string {
 			types = append(types, t)
 		}
 	}
-	return types
+	return types, nil
 }
 
 // pickImageMIMEs filters offered clipboard types to image types, preferred

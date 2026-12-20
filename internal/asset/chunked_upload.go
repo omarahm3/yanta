@@ -3,7 +3,6 @@ package asset
 import (
 	"encoding/base64"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -249,27 +248,4 @@ func (m *ChunkedUploadManager) RemoveSession(uploadID string) error {
 
 	m.sessions.Delete(uploadID)
 	return nil
-}
-
-func (s *uploadSession) GetExtension() string {
-	ext := NormalizeExtension(filepath.Ext(s.filename))
-	if ext == "" {
-		ext = mimeToExt(s.mimeType)
-	}
-	return ext
-}
-
-func mimeToExt(mimeType string) string {
-	switch strings.ToLower(mimeType) {
-	case "image/png":
-		return ".png"
-	case "image/jpeg":
-		return ".jpg"
-	case "image/gif":
-		return ".gif"
-	case "image/webp":
-		return ".webp"
-	default:
-		return ".png"
-	}
 }

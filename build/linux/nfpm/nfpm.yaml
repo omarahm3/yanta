@@ -30,6 +30,11 @@ depends:
   - libgtk-4-1 (>= 4.10)
   - libwebkitgtk-6.0-4
 
+# Canvas image paste on Linux shells out to wl-paste (Wayland) or xclip (X11).
+recommends:
+  - wl-clipboard
+  - xclip
+
 overrides:
   rpm:
     depends:

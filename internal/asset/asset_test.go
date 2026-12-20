@@ -1184,3 +1184,43 @@ func TestParseVaultRef(t *testing.T) {
 		})
 	}
 }
+
+func TestReadDroppedFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatalf("writing %s: %v", name, err)
+		}
+		return path
+	}
+
+	png := minimalPNG()
+	got, err := ReadDroppedFile(write("Shot.PNG", png))
+	if err != nil {
+		t.Fatalf("ReadDroppedFile: %v", err)
+	}
+	if got.Name != "Shot.PNG" || got.MIME != "image/png" {
+		t.Fatalf("got name=%q mime=%q", got.Name, got.MIME)
+	}
+	mime, data, err := ParseDataURL(got.DataURL)
+	if err != nil || mime != "image/png" || string(data) != string(png) {
+		t.Fatalf("data URL round-trip failed: mime=%q err=%v", mime, err)
+	}
+
+	folder := filepath.Join(dir, "folder.png")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	rejected := map[string]string{
+		"oversize": write("big.png", make([]byte, MaxAssetBytes+1)),
+		"svg":      write("evil.svg", []byte("<svg/>")),
+		"empty":    write("empty.png", nil),
+		"dir":      folder,
+	}
+	for name, path := range rejected {
+		if _, err := ReadDroppedFile(path); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

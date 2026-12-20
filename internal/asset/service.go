@@ -59,9 +59,8 @@ func (s *Service) Upload(ctx context.Context, projectAlias string, data []byte, 
 	}
 
 	ext := NormalizeExtension(filepath.Ext(filename))
-	allowed := map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true}
-	if !allowed[strings.ToLower(ext)] {
-		if mt := detectImageExt(data); mt != "" && allowed[mt] {
+	if !ImageExtensions[ext] {
+		if mt := detectImageExt(data); mt != "" && ImageExtensions[mt] {
 			ext = mt
 		} else {
 			return nil, fmt.Errorf("unsupported image type: %s", ext)
@@ -106,6 +105,23 @@ func (s *Service) Upload(ctx context.Context, projectAlias string, data []byte, 
 	s.syncManager.NotifyChange(fmt.Sprintf("uploaded asset %s%s", info.Hash, info.Ext))
 
 	return info, nil
+}
+
+func (s *Service) FilePath(projectAlias, hash, ext string) (string, error) {
+	if s.vault == nil {
+		return "", fmt.Errorf("service not initialised correctly")
+	}
+	if err := project.ValidateAlias(projectAlias); err != nil {
+		return "", fmt.Errorf("invalid project alias: %w", err)
+	}
+	if err := ValidateHash(hash); err != nil {
+		return "", err
+	}
+	ext = NormalizeExtension(ext)
+	if !ImageExtensions[ext] {
+		return "", fmt.Errorf("unsupported asset extension: %s", ext)
+	}
+	return filepath.Join(s.vault.AssetsPath(projectAlias), hash+ext), nil
 }
 
 func (s *Service) BuildURL(ctx context.Context, projectAlias, hash, ext string) (string, error) {
@@ -336,7 +352,6 @@ func (s *Service) FinalizeChunkedUpload(ctx context.Context, uploadID string) (*
 		return nil, err
 	}
 
-	ext := session.GetExtension()
 	info, err := s.Upload(ctx, session.projectAlias, data, session.filename)
 	if err != nil {
 		logger.WithError(err).WithFields(map[string]any{
@@ -346,7 +361,7 @@ func (s *Service) FinalizeChunkedUpload(ctx context.Context, uploadID string) (*
 		return nil, err
 	}
 
-	url, err := s.BuildURL(ctx, session.projectAlias, info.Hash, ext)
+	url, err := s.BuildURL(ctx, session.projectAlias, info.Hash, info.Ext)
 	if err != nil {
 		return nil, fmt.Errorf("building asset URL: %w", err)
 	}
