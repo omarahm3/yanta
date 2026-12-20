@@ -8,9 +8,10 @@ import { reportSyncResult, useSyncStore } from "@/shared/stores/sync.store";
 import { usePaneLayout } from "../pane";
 import { useNotification } from "../shared/hooks";
 import { isKnownPage, type NavigationState, type PageName } from "../shared/types";
+import { vaultStorageKey } from "../shared/utils/vaultStorageKey";
 import { useNavGuard } from "./hooks/useNavGuard";
 
-const LAST_NAV_KEY = "yanta:lastNavigation";
+const LAST_NAV_KEY = vaultStorageKey("yanta:lastNavigation");
 
 interface PersistedNav {
 	page: PageName;

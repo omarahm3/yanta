@@ -14,6 +14,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+window.__YANTA_PROFILE__ = "test";
+
 Object.defineProperty(window.navigator, "platform", {
   value: "Win32",
   configurable: true,

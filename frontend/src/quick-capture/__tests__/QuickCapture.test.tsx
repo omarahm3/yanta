@@ -111,7 +111,7 @@ describe("QuickCapture", () => {
 		const { AppendEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
 
 		// Use a project from the mock list so we don't assume a hardcoded project exists
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -179,7 +179,7 @@ describe("QuickCapture", () => {
 		const { AppendEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
 
 		// Use a project from the mock list so we don't assume a hardcoded project exists
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -247,7 +247,7 @@ describe("QuickCapture", () => {
 	});
 
 	it("shows error when saving without project", async () => {
-		localStorage.removeItem("yanta:lastProject");
+		localStorage.removeItem("yanta:lastProject:test");
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -273,7 +273,7 @@ describe("QuickCapture", () => {
 			}),
 		);
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -295,7 +295,7 @@ describe("QuickCapture", () => {
 		const mockAppendEntry = AppendEntry as ReturnType<typeof vi.fn>;
 		mockAppendEntry.mockResolvedValue({ id: "abc123", content: "Test" });
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -320,7 +320,7 @@ describe("QuickCapture", () => {
 		};
 		window.addEventListener("unhandledrejection", handler);
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -351,7 +351,7 @@ describe("QuickCapture", () => {
 			}),
 		);
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -406,7 +406,7 @@ describe("QuickCapture", () => {
 	});
 
 	it("shows in-window success bar with Open and Undo after save-and-close", async () => {
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -430,7 +430,7 @@ describe("QuickCapture", () => {
 	describe("auto-close after save-and-close", () => {
 		const saveAndWaitForSuccessBar = async () => {
 			vi.useFakeTimers({ shouldAdvanceTime: true });
-			localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+			localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 			renderQuickCapture();
 
 			const textarea = await screen.findByRole("textbox");
@@ -470,7 +470,7 @@ describe("QuickCapture", () => {
 		const { DeleteEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
 		const mockDeleteEntry = DeleteEntry as ReturnType<typeof vi.fn>;
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -502,7 +502,7 @@ describe("QuickCapture", () => {
 		const { Events } = await import("@wailsio/runtime");
 		const { ShowWindow } = await import("../../../bindings/yanta/internal/system/service");
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -528,7 +528,7 @@ describe("QuickCapture", () => {
 	});
 
 	it("Save & New shows flash message", async () => {
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {

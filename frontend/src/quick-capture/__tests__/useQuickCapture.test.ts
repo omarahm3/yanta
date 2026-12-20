@@ -202,7 +202,7 @@ describe("useQuickCapture", () => {
 			await result.current.save();
 		});
 
-		expect(mockLocalStorage.setItem).toHaveBeenCalledWith("yanta:lastProject", "@work");
+		expect(mockLocalStorage.setItem).toHaveBeenCalledWith("yanta:lastProject:test", "@work");
 	});
 
 	it("handles save error", async () => {

@@ -2,7 +2,6 @@ package app
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -41,7 +40,7 @@ func ConfigureGraphicsEnvironment() GraphicsRuntimeState {
 	previousStartupIncomplete := hasStaleStartupMarker()
 	createStartupMarker()
 
-	isNVWayland := isNVIDIA() && isWayland()
+	isNVWayland := isWayland() && isNVIDIA()
 	effectiveMode := resolveEffectiveMode(
 		graphicsRuntimeState.ConfiguredMode,
 		isNVWayland,
@@ -59,7 +58,7 @@ func ConfigureGraphicsEnvironment() GraphicsRuntimeState {
 	case config.LinuxGraphicsModeCompat:
 		logger.Info("Graphics mode: compat")
 		configureNVIDIAWaylandFix()
-		if isHyprland() && isNVIDIA() {
+		if isHyprland() && isNVWayland {
 			configureHyprlandNVIDIAFix()
 		}
 		graphicsRuntimeState.GpuPolicy = application.WebviewGpuPolicyOnDemand
@@ -125,10 +124,22 @@ func resolveEffectiveMode(configuredMode string, isNVWayland bool, previousStart
 }
 
 func isNVIDIA() bool {
-	if output, err := exec.Command("lspci", "-nn").Output(); err == nil {
-		return strings.Contains(strings.ToLower(string(output)), "nvidia")
+	return hasPCIVendor("/sys/bus/pci/devices/*/vendor", "0x10de") ||
+		os.Getenv("__NV_PRIME_RENDER_OFFLOAD") != ""
+}
+
+func hasPCIVendor(pattern, vendor string) bool {
+	paths, err := filepath.Glob(pattern)
+	if err != nil {
+		return false
 	}
-	return os.Getenv("__NV_PRIME_RENDER_OFFLOAD") != ""
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err == nil && strings.TrimSpace(string(data)) == vendor {
+			return true
+		}
+	}
+	return false
 }
 
 func isWayland() bool {

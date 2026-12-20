@@ -57,7 +57,7 @@ func TestBuildSingleInstanceID(t *testing.T) {
 func TestCreateCustomAssetHandlerResolvesServiceAtRequestTime(t *testing.T) {
 	var service *asset.Service
 	calls := 0
-	middleware := createCustomAssetHandler(func() *asset.Service {
+	middleware := createCustomAssetHandler("abc", func() *asset.Service {
 		calls++
 		return service
 	})
@@ -78,6 +78,16 @@ func TestCreateCustomAssetHandlerResolvesServiceAtRequestTime(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/index.html", nil))
 	assert.True(t, nextHit)
 	assert.Equal(t, 1, calls)
+}
+
+func TestCustomAssetHandlerServesProfileScript(t *testing.T) {
+	handler := createCustomAssetHandler("0123456789abcdef", func() *asset.Service { return nil })(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/profile.js", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/javascript", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "window.__YANTA_PROFILE__=\"0123456789abcdef\";\n", rec.Body.String())
 }
 
 func TestWriteStartupErrorReturnsLogPath(t *testing.T) {
@@ -104,7 +114,7 @@ func TestCustomAssetHandler(t *testing.T) {
 	require.NoError(t, err)
 
 	service := asset.NewService(asset.ServiceConfig{Vault: v})
-	handler := createCustomAssetHandler(func() *asset.Service { return service })(http.NotFoundHandler())
+	handler := createCustomAssetHandler("abc", func() *asset.Service { return service })(http.NotFoundHandler())
 
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()

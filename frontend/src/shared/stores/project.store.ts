@@ -4,8 +4,9 @@ import { ListActive, ListArchived } from "../../../bindings/yanta/internal/proje
 import type { Project } from "../types";
 import { projectsFromModels } from "../types";
 import { BackendLogger } from "../utils/backendLogger";
+import { vaultStorageKey } from "../utils/vaultStorageKey";
 
-const LAST_PROJECT_KEY = "yanta:lastProjectAlias";
+const LAST_PROJECT_KEY = vaultStorageKey("yanta:lastProjectAlias");
 
 function readLastProjectAlias(): string | null {
 	try {

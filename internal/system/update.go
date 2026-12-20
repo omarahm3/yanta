@@ -101,8 +101,9 @@ func checkForUpdate(
 ) (*UpdateInfo, error) {
 	current := normalizeVersion(currentVersion)
 
-	// Dev/unknown builds have no comparable version; skip silently.
-	if current == "" || strings.EqualFold(currentVersion, "dev") {
+	// Dev/unknown builds have no comparable version, and nightlies would be
+	// offered an older stable from /releases/latest; skip both silently.
+	if current == "" || strings.EqualFold(currentVersion, "dev") || strings.Contains(current, "-nightly") {
 		logger.Debugf("update check skipped for non-release build %q", currentVersion)
 		return &UpdateInfo{
 			Available:      false,
@@ -174,14 +175,14 @@ func normalizeVersion(v string) string {
 }
 
 // compareVersions compares two dot-separated numeric version strings and
-// returns -1 if a < b, 0 if equal, and 1 if a > b. Pre-release and build
-// metadata (anything after a "-" or "+") is ignored so "1.2.3-beta" compares
-// equal to "1.2.3"; this is deliberately conservative to avoid prompting users
-// to "update" between equivalent numeric versions. Non-numeric or unparseable
-// inputs compare as equal (0) so a malformed remote tag never triggers a prompt.
+// returns -1 if a < b, 0 if equal, and 1 if a > b. When the numeric cores are
+// equal, a stable version ranks above a pre-release ("1.2.3" > "1.2.3-beta");
+// two pre-releases compare equal, and build metadata after "+" is ignored.
+// Non-numeric or unparseable inputs compare as equal (0) so a malformed remote
+// tag never triggers a prompt.
 func compareVersions(a, b string) int {
-	as, aok := versionCore(a)
-	bs, bok := versionCore(b)
+	as, aPre, aok := versionCore(a)
+	bs, bPre, bok := versionCore(b)
 	if !aok || !bok {
 		return 0
 	}
@@ -206,29 +207,39 @@ func compareVersions(a, b string) int {
 			return 1
 		}
 	}
+	switch {
+	case bPre && !aPre:
+		return 1
+	case aPre && !bPre:
+		return -1
+	}
 	return 0
 }
 
 // versionCore parses the numeric core of a semantic version into its integer
-// components. It returns false if any component is non-numeric.
-func versionCore(v string) ([]int, bool) {
+// components and reports whether a pre-release suffix is present. ok is false
+// if any component is non-numeric.
+func versionCore(v string) (nums []int, hasPre bool, ok bool) {
 	v = normalizeVersion(v)
-	// Drop pre-release ("-") and build ("+") metadata.
-	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
+	if idx := strings.Index(v, "+"); idx >= 0 {
+		v = v[:idx]
+	}
+	if idx := strings.Index(v, "-"); idx >= 0 {
+		hasPre = true
 		v = v[:idx]
 	}
 	if v == "" {
-		return nil, false
+		return nil, false, false
 	}
 
 	parts := strings.Split(v, ".")
-	nums := make([]int, 0, len(parts))
+	nums = make([]int, 0, len(parts))
 	for _, p := range parts {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 0 {
-			return nil, false
+			return nil, false, false
 		}
 		nums = append(nums, n)
 	}
-	return nums, true
+	return nums, hasPre, true
 }

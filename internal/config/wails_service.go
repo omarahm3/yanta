@@ -44,23 +44,29 @@ func (s *WailsService) GetFeatureFlags(ctx context.Context) (FeatureFlags, error
 	return GetFeatureFlags(), nil
 }
 
-// EmitCurrentTheme broadcasts the current theme — called on startup from app.go.
+// EmitCurrentTheme re-applies and broadcasts the current theme. Called at
+// ApplicationStarted (app.go) and on OS theme changes, once the OS appearance
+// is readable on every platform.
 func (s *WailsService) EmitCurrentTheme() {
-	s.emitTheme(GetTheme())
+	theme := GetTheme()
+	s.applyTheme(theme)
+	s.emitTheme(theme)
+}
+
+// WindowBackgroundColour is the native window background for a theme, resolving
+// "system" against the OS appearance.
+func WindowBackgroundColour(theme string, systemDark bool) application.RGBA {
+	if theme == ThemeLight || (theme == ThemeSystem && !systemDark) {
+		return application.NewRGBA(244, 246, 248, 255)
+	}
+	return application.NewRGBA(35, 38, 41, 255)
 }
 
 func (s *WailsService) applyTheme(theme string) {
 	if s.window == nil {
 		return
 	}
-	var bgColour application.RGBA
-	switch theme {
-	case ThemeLight:
-		bgColour = application.NewRGBA(244, 246, 248, 255)
-	default:
-		bgColour = application.NewRGBA(35, 38, 41, 255)
-	}
-	s.window.SetBackgroundColour(bgColour)
+	s.window.SetBackgroundColour(WindowBackgroundColour(theme, SystemPrefersDark()))
 	syncNativeWindowTheme(s.window, theme)
 }
 

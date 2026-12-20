@@ -63,11 +63,10 @@ export const ResizeHandles: React.FC = () => {
 		checkEnvironment();
 	}, []);
 
-	/**
-	 * Handles mouse movement during resize.
-	 * Tracks cursor position and updates window size accordingly.
-	 */
-	const handleMouseMove = useCallback(async (e: MouseEvent) => {
+	const latestMoveRef = useRef<MouseEvent | null>(null);
+	const frameRef = useRef<number | null>(null);
+
+	const applyResize = useCallback(async (e: MouseEvent) => {
 		const state = resizeStateRef.current;
 		if (!state.isResizing || !state.edge) return;
 
@@ -132,10 +131,27 @@ export const ResizeHandles: React.FC = () => {
 		}
 	}, []);
 
+	const handleMouseMove = useCallback(
+		(e: MouseEvent) => {
+			latestMoveRef.current = e;
+			if (frameRef.current !== null) return;
+			frameRef.current = requestAnimationFrame(() => {
+				frameRef.current = null;
+				const latest = latestMoveRef.current;
+				if (latest) void applyResize(latest);
+			});
+		},
+		[applyResize],
+	);
+
 	/**
 	 * Handles mouse up to end resize operation.
 	 */
 	const handleMouseUp = useCallback(() => {
+		if (frameRef.current !== null) {
+			cancelAnimationFrame(frameRef.current);
+			frameRef.current = null;
+		}
 		resizeStateRef.current.isResizing = false;
 		resizeStateRef.current.edge = null;
 
