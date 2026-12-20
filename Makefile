@@ -6,7 +6,7 @@ help: ## Show this help message
 
 install-tools: ## Install required development tools
 	@echo "Installing Wails v3..."
-	go install github.com/wailsapp/wails/v3/cmd/wails3@latest
+	go install github.com/wailsapp/wails/v3/cmd/wails3@$$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
 	@echo "Installing frontend dependencies..."
 	cd frontend && npm ci
 	@echo "✓ Tools installed"
