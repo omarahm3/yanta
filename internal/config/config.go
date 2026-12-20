@@ -432,6 +432,10 @@ func SetMCPConfig(mcpCfg MCPConfig) error {
 }
 
 func SetGitSyncConfig(gitCfg GitSyncConfig) error {
+	if strings.HasPrefix(gitCfg.Branch, "-") {
+		return fmt.Errorf("invalid branch %q: must not start with '-'", gitCfg.Branch)
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
 

@@ -573,7 +573,7 @@ func (s *Service) SyncNow(ctx context.Context) (*git.SyncResult, error) {
 		Message: "No changes to sync",
 	}
 
-	// Untrack anything committed outside the sync allowlist; best-effort.
+	// Untrack committed machine-local junk; best-effort.
 	// Left tracked it surfaces as COMMIT_FAILED and blocks the rebase below.
 	if err := gitService.SelfHeal(ctx, dataDir); err != nil {
 		logger.WithError(err).Warn("self-heal failed, continuing")

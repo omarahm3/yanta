@@ -35,6 +35,7 @@ type SyncManager struct {
 	reasons        []string
 	hasPending     bool
 	lastCommitTime time.Time
+	lastPullTime   time.Time // guarded by mu; last automatic pull attempt
 	ticker         *time.Ticker
 	done           chan struct{}
 	closed         atomic.Bool
@@ -128,7 +129,7 @@ func (sm *SyncManager) ReconcileOnStartup() {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	status, err := sm.gitService.GetStatus(ctx, dataDir)
@@ -154,7 +155,9 @@ func (sm *SyncManager) ReconcileOnStartup() {
 		if branch != "" && sm.hasUnpushedCommits(ctx, dataDir, branch) {
 			sm.NotifyChange("startup: unpushed commits")
 			logger.Info("auto-sync: unpushed commits found on startup; scheduled a push")
+			return
 		}
+		sm.notify(sm.pullOnly(ctx))
 	}
 }
 
@@ -196,11 +199,18 @@ func (sm *SyncManager) checkAndSync() {
 	needsPush := sm.needsPush
 	timeSinceLastCommit := time.Since(sm.lastCommitTime)
 	commitInterval := time.Duration(gitCfg.CommitInterval) * time.Minute
+	timeSinceLastPull := time.Since(sm.lastPullTime)
 	reasons := make([]string, len(sm.reasons))
 	copy(reasons, sm.reasons)
 	sm.mu.Unlock()
 
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
 	if !hasPending && !needsPush {
+		if gitCfg.AutoPush && timeSinceLastPull >= commitInterval {
+			sm.notify(sm.pullOnly(ctx))
+		}
 		return
 	}
 
@@ -212,9 +222,6 @@ func (sm *SyncManager) checkAndSync() {
 		}).Debug("auto-sync: waiting for interval to pass")
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 
 	if hasPending {
 		logger.WithFields(map[string]any{
@@ -311,21 +318,7 @@ func (sm *SyncManager) performSync(ctx context.Context, reasons []string) *SyncR
 		}
 	}
 
-	backupCfg := config.GetBackupConfig()
-	if backupCfg.Enabled {
-		logger.Debug("auto-sync: creating pre-sync backup")
-		backupService := backup.NewService()
-		if err := backupService.CreateBackup(dataDir); err != nil {
-			logger.WithField("error", err).Warn("auto-sync: backup creation failed, continuing with sync")
-		} else {
-			logger.Info("auto-sync: pre-sync backup created successfully")
-			if err := backupService.PruneOldBackups(dataDir, backupCfg.MaxBackups); err != nil {
-				logger.WithField("error", err).Warn("auto-sync: failed to prune old backups")
-			}
-		}
-	}
-
-	// Untrack anything committed outside the sync allowlist; best-effort.
+	// Untrack committed machine-local junk; best-effort.
 	if err := sm.gitService.SelfHeal(ctx, dataDir); err != nil {
 		logger.WithField("error", err).Warn("auto-sync: self-heal failed, continuing")
 	}
@@ -348,11 +341,15 @@ func (sm *SyncManager) performSync(ctx context.Context, reasons []string) *SyncR
 		// then failed to push. Publish those now instead of waiting for the
 		// next edit (which is why a failed push used to strand commits locally).
 		if gitCfg.AutoPush && hasRemote && sm.hasUnpushedCommits(ctx, dataDir, branch) {
+			sm.createPreSyncBackup(dataDir)
 			st := sm.pushWithRebaseRetry(ctx, dataDir, branch)
 			sm.setNeedsPush(st == SyncStatusPushFailed)
 			return &SyncResult{Status: st}
 		}
 		sm.setNeedsPush(false)
+		if gitCfg.AutoPush && hasRemote {
+			return sm.pullIfBehind(ctx, dataDir, branch)
+		}
 		return &SyncResult{Status: SyncStatusNoChanges}
 	}
 
@@ -363,6 +360,8 @@ func (sm *SyncManager) performSync(ctx context.Context, reasons []string) *SyncR
 		"staged":    len(status.Staged),
 		"total":     filesChanged,
 	}).Debug("auto-sync: git status after staging")
+
+	sm.createPreSyncBackup(dataDir)
 
 	commitMsg := sm.buildCommitMessage(reasons)
 	if err := sm.gitService.Commit(ctx, dataDir, commitMsg); err != nil {
@@ -399,6 +398,25 @@ func (sm *SyncManager) performSync(ctx context.Context, reasons []string) *SyncR
 	return result
 }
 
+// createPreSyncBackup snapshots vault/ and the db before a sync that will commit
+// or may rebase. Best-effort: a failed backup is logged and the sync continues.
+func (sm *SyncManager) createPreSyncBackup(dataDir string) {
+	backupCfg := config.GetBackupConfig()
+	if !backupCfg.Enabled {
+		return
+	}
+	logger.Debug("auto-sync: creating pre-sync backup")
+	backupService := backup.NewService()
+	if err := backupService.CreateBackup(dataDir); err != nil {
+		logger.WithField("error", err).Warn("auto-sync: backup creation failed, continuing with sync")
+		return
+	}
+	logger.Info("auto-sync: pre-sync backup created successfully")
+	if err := backupService.PruneOldBackups(dataDir, backupCfg.MaxBackups); err != nil {
+		logger.WithField("error", err).Warn("auto-sync: failed to prune old backups")
+	}
+}
+
 // commitFailureMessage is shown when auto-sync can't record changes to Git at
 // all (staging, status, or commit failed). It reassures the user their notes
 // are still on disk.
@@ -411,19 +429,6 @@ const commitFailureMessage = "Auto-sync couldn't save your changes to Git (see l
 // working tree clean), or SyncStatusPushFailed for any other push failure. In
 // every failure case the local commit is intact.
 func (sm *SyncManager) pushWithRebaseRetry(ctx context.Context, dataDir, branch string) SyncStatus {
-	var pulledRemoteChanges bool
-	var autoHeadBefore, autoHeadAfter string
-	defer func() {
-		if pulledRemoteChanges {
-			sm.mu.Lock()
-			f := sm.reindexFunc
-			sm.mu.Unlock()
-			if f != nil {
-				f(context.Background(), autoHeadBefore, autoHeadAfter)
-			}
-		}
-	}()
-
 	logger.Debug("auto-sync: pushing to remote")
 	err := sm.gitService.Push(ctx, dataDir, "origin", branch)
 	if err == nil {
@@ -440,18 +445,14 @@ func (sm *SyncManager) pushWithRebaseRetry(ctx context.Context, dataDir, branch 
 	}
 
 	logger.WithField("branch", branch).Info("auto-sync: push rejected (remote ahead); attempting pull --rebase")
-	autoHeadBefore, _ = sm.gitService.GetLastCommitHash(ctx, dataDir)
-	if rebaseErr := sm.gitService.PullRebase(ctx, dataDir, "origin", branch); rebaseErr != nil {
-		if strings.HasPrefix(rebaseErr.Error(), "REBASE_CONFLICT:") {
+	if rebaseErr := sm.pullRebaseAndReindex(ctx, dataDir, branch); rebaseErr != nil {
+		if isRebaseConflict(rebaseErr) {
 			logger.WithField("error", rebaseErr).Warn("auto-sync: rebase conflict; manual resolution required (local commit intact)")
 			return SyncStatusConflict
 		}
 		logger.WithField("error", rebaseErr).Warn("auto-sync: pull --rebase failed; push not retried (local commit intact)")
 		return SyncStatusPushFailed
 	}
-
-	autoHeadAfter, _ = sm.gitService.GetLastCommitHash(ctx, dataDir)
-	pulledRemoteChanges = true
 
 	logger.Debug("auto-sync: rebase succeeded; retrying push")
 	if err := sm.gitService.Push(ctx, dataDir, "origin", branch); err != nil {
@@ -463,6 +464,99 @@ func (sm *SyncManager) pushWithRebaseRetry(ctx context.Context, dataDir, branch 
 		"branch": branch,
 	}).Info("auto-sync: pushed to remote successfully (after rebase)")
 	return SyncStatusSynced
+}
+
+func isRebaseConflict(err error) bool {
+	return strings.HasPrefix(err.Error(), "REBASE_CONFLICT:")
+}
+
+// pullRebaseAndReindex runs `git pull --rebase` and, when it moved HEAD, hands
+// the old and new heads to the reindex callback on a fresh context.
+func (sm *SyncManager) pullRebaseAndReindex(ctx context.Context, dataDir, branch string) error {
+	headBefore, _ := sm.gitService.GetLastCommitHash(ctx, dataDir)
+	if err := sm.gitService.PullRebase(ctx, dataDir, "origin", branch); err != nil {
+		return err
+	}
+	headAfter, _ := sm.gitService.GetLastCommitHash(ctx, dataDir)
+	if headAfter == headBefore {
+		return nil
+	}
+	sm.mu.Lock()
+	f := sm.reindexFunc
+	sm.mu.Unlock()
+	if f != nil {
+		f(context.Background(), headBefore, headAfter)
+	}
+	return nil
+}
+
+// pullIfBehind integrates remote commits when the branch is behind its
+// upstream. Callers fetch first and guarantee a clean tree.
+func (sm *SyncManager) pullIfBehind(ctx context.Context, dataDir, branch string) *SyncResult {
+	ab, err := sm.gitService.GetAheadBehind(ctx, dataDir, branch)
+	if err != nil {
+		logger.WithError(err).Warn("auto-sync: could not compare with remote")
+		return &SyncResult{Status: SyncStatusError, Message: pullFailureMessage}
+	}
+	if ab.Behind == 0 {
+		return &SyncResult{Status: SyncStatusNoChanges}
+	}
+	logger.WithFields(map[string]any{"branch": branch, "behind": ab.Behind}).Info("auto-sync: pulling remote changes")
+	if err := sm.pullRebaseAndReindex(ctx, dataDir, branch); err != nil {
+		if isRebaseConflict(err) {
+			logger.WithError(err).Warn("auto-sync: rebase conflict while pulling; manual resolution required")
+			return &SyncResult{Status: SyncStatusConflict}
+		}
+		logger.WithError(err).Warn("auto-sync: pull --rebase failed")
+		return &SyncResult{Status: SyncStatusError, Message: pullFailureMessage}
+	}
+	return &SyncResult{Status: SyncStatusUpToDate, Pulled: true}
+}
+
+const pullFailureMessage = "Auto-sync couldn't pull remote changes (see logs). Your notes are safe on disk."
+
+// pullOnly fetches and integrates remote commits when nothing local is pending:
+// at startup and on idle ticks. It requires a remote and a clean tree, so a
+// rebase never runs over uncommitted edits.
+func (sm *SyncManager) pullOnly(ctx context.Context) *SyncResult {
+	sm.mu.Lock()
+	sm.lastPullTime = time.Now()
+	sm.mu.Unlock()
+
+	dataDir := config.GetDataDirectory()
+	if isRepo, err := sm.gitService.IsRepository(dataDir); err != nil || !isRepo {
+		return &SyncResult{Status: SyncStatusNoChanges}
+	}
+	if op := sm.gitService.InProgressOperation(dataDir); op != "" {
+		return &SyncResult{
+			Status:  SyncStatusConflict,
+			Message: "Auto-sync paused: an unresolved " + op + " is in progress. Resolve it, then editing will sync again.",
+		}
+	}
+
+	branch := config.GetGitSyncConfig().Branch
+	if branch == "" {
+		if b, err := sm.gitService.GetCurrentBranch(ctx, dataDir); err == nil {
+			branch = b
+		} else {
+			branch = "master"
+		}
+	}
+
+	hasRemote, err := sm.gitService.HasRemote(ctx, dataDir, "origin")
+	if err != nil || !hasRemote {
+		return &SyncResult{Status: SyncStatusNoChanges}
+	}
+	if err := sm.gitService.Fetch(ctx, dataDir, "origin"); err != nil {
+		logger.WithError(err).Debug("auto-sync: fetch failed before pull")
+		return &SyncResult{Status: SyncStatusNoChanges}
+	}
+
+	status, err := sm.gitService.GetStatus(ctx, dataDir)
+	if err != nil || !status.Clean {
+		return &SyncResult{Status: SyncStatusNoChanges}
+	}
+	return sm.pullIfBehind(ctx, dataDir, branch)
 }
 
 // notify surfaces an auto-sync outcome to the user via a toast, but only when

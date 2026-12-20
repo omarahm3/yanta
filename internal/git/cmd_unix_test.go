@@ -3,8 +3,13 @@
 package git
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHideConsoleWindow_Unix(t *testing.T) {
@@ -50,4 +55,14 @@ func TestHideConsoleWindow_Unix(t *testing.T) {
 		t.Log("hideConsoleWindow is a no-op on these platforms")
 		t.Log("The function exists for cross-platform compatibility")
 	})
+}
+
+func TestCheckInstalled_BrokenGitStub(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	t.Setenv("PATH", dir)
+
+	installed, err := NewService().CheckInstalled()
+	require.NoError(t, err)
+	assert.False(t, installed, "a git that cannot run must report not installed")
 }
