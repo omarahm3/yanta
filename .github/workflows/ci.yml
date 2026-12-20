@@ -9,11 +9,19 @@ on:
     branches:
     - master
     - develop
+  workflow_call: {}
 
 jobs:
   test-backend:
-    name: Test Backend
-    runs-on: ubuntu-24.04
+    name: Test Backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
 
     steps:
     - name: Checkout code
@@ -34,6 +42,7 @@ jobs:
         cache-dependency-path: frontend/package-lock.json
 
     - name: Install Linux dependencies
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y \
