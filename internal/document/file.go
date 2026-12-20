@@ -110,7 +110,7 @@ func (m *DocumentMeta) Validate() error {
 		return fmt.Errorf("invalid title: %w", err)
 	}
 
-	if err := validateTags(m.Tags); err != nil {
+	if err := ValidateTags(m.Tags); err != nil {
 		return fmt.Errorf("invalid tags: %w", err)
 	}
 
@@ -191,7 +191,7 @@ func validateTitle(title string) error {
 	return nil
 }
 
-func validateTags(tags []string) error {
+func ValidateTags(tags []string) error {
 	if tags == nil {
 		return nil
 	}

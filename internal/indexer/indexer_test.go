@@ -2232,3 +2232,20 @@ func TestScanAndIndexVault_AfterClearIndexRebuildsSearch(t *testing.T) {
 		t.Errorf("search hits after ClearIndex+scan = %v, want 1", hits)
 	}
 }
+
+func TestIndexer_IndexDocumentFile_RejectsBackslashKey(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	idx := New(db, v, document.NewStore(db), project.NewStore(db), search.NewStore(db), tag.NewStore(db), link.NewStore(db), asset.NewStore(db), git.NewMockSyncManager(), events.NewEventBus())
+	docPath := createTestDocument(t, v, "@test-project", "Slashes", nil)
+	docFile, err := document.NewFileReader(v).ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("ReadFile() failed: %v", err)
+	}
+
+	err = idx.IndexDocumentFile(context.Background(), strings.ReplaceAll(docPath, "/", `\`), docFile)
+	if err == nil || !strings.Contains(err.Error(), "backslash") {
+		t.Fatalf("expected a backslash key to be rejected, got %v", err)
+	}
+}

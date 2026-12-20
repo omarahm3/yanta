@@ -2,14 +2,39 @@ package journal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"yanta/internal/document"
+	"yanta/internal/git"
+	"yanta/internal/project"
 	"yanta/internal/vault"
 )
+
+type stubIndexer struct{}
+
+func (stubIndexer) IndexDocument(context.Context, string) error { return nil }
+func (stubIndexer) IndexDocumentFile(context.Context, string, *document.DocumentFile) error {
+	return nil
+}
+func (stubIndexer) ReindexDocument(context.Context, string) error { return nil }
+func (stubIndexer) RemoveDocument(context.Context, string) error  { return nil }
+
+type stubProjectCache struct{}
+
+func (stubProjectCache) GetByAlias(context.Context, string) (*project.Project, error) {
+	return nil, errors.New("project cache not used in journal tests")
+}
+
+type failingSaver struct{ err error }
+
+func (f failingSaver) Save(context.Context, document.SaveRequest) (string, error) {
+	return "", f.err
+}
 
 func setupTestService(t *testing.T) (*Service, string) {
 	t.Helper()
@@ -26,6 +51,7 @@ func setupTestService(t *testing.T) (*Service, string) {
 	}
 
 	svc := NewService(v, nil, nil) // eventBus and ftsStore nil for tests
+	svc.SetDocumentSaver(document.NewService(nil, nil, v, stubIndexer{}, stubProjectCache{}, nil, nil, git.NewOperationLock()))
 
 	return svc, tmpDir
 }
@@ -477,6 +503,16 @@ func TestService_PromoteToDocument(t *testing.T) {
 	if docPath == "" {
 		t.Error("expected non-empty document path")
 	}
+	if strings.Contains(docPath, "\\") {
+		t.Fatalf("promoted document key must use forward slashes, got %q", docPath)
+	}
+	doc, err := document.NewFileManager(svc.vault).ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("promoted document is not a valid document file: %v", err)
+	}
+	if !slices.Equal(doc.Meta.Tags, []string{"tag1", "tag2"}) {
+		t.Errorf("expected promoted tags [tag1 tag2], got %v", doc.Meta.Tags)
+	}
 
 	// Verify entries are marked deleted (since KeepOriginal = false)
 	journal, _ := svc.GetToday(ctx, "@personal")
@@ -880,5 +916,62 @@ func TestService_RestoreEntry_NotDeletedReturnsError(t *testing.T) {
 	}
 	if len(file.Entries) != 1 || file.Entries[0].Deleted {
 		t.Errorf("on-disk entries changed: %+v", file.Entries)
+	}
+}
+
+func TestService_PromoteToDocument_SaveFailureKeepsEntries(t *testing.T) {
+	svc, tmpDir := setupTestService(t)
+	defer cleanupTestService(tmpDir)
+	ctx := context.Background()
+
+	entry, err := svc.AppendEntry(ctx, AppendEntryRequest{ProjectAlias: "@personal", Content: "keep me"})
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	svc.SetDocumentSaver(failingSaver{err: errors.New("invalid tag")})
+
+	_, err = svc.PromoteToDocument(ctx, PromoteRequest{
+		SourceProject: "@personal",
+		Date:          TodayDate(),
+		EntryIDs:      []string{entry.ID},
+		TargetProject: "@personal",
+		Title:         "Promoted",
+		KeepOriginal:  false,
+	})
+	if err == nil {
+		t.Fatal("expected promote to fail when the document save fails")
+	}
+
+	journal, err := svc.GetToday(ctx, "@personal")
+	if err != nil {
+		t.Fatalf("get today: %v", err)
+	}
+	if len(journal.Entries) != 1 || journal.Entries[0].Deleted {
+		t.Fatalf("source entry must survive a failed promote, got %+v", journal.Entries)
+	}
+}
+
+func TestService_EntryTagsUseDocumentTagRules(t *testing.T) {
+	svc, tmpDir := setupTestService(t)
+	defer cleanupTestService(tmpDir)
+	ctx := context.Background()
+
+	if _, err := svc.AppendEntry(ctx, AppendEntryRequest{ProjectAlias: "@personal", Content: "x", Tags: []string{"has space"}}); err == nil {
+		t.Error("AppendEntry must reject a tag the document rules reject")
+	}
+
+	entry, err := svc.AppendEntry(ctx, AppendEntryRequest{ProjectAlias: "@personal", Content: "x", Tags: []string{"ok"}})
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	_, err = svc.UpdateEntry(ctx, UpdateEntryRequest{
+		ProjectAlias: "@personal",
+		Date:         TodayDate(),
+		EntryID:      entry.ID,
+		Content:      "x",
+		Tags:         []string{"café"},
+	})
+	if err == nil {
+		t.Error("UpdateEntry must reject a tag the document rules reject")
 	}
 }
