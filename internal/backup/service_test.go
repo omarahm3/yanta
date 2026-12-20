@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -630,6 +631,24 @@ func TestCopyDir(t *testing.T) {
 		)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to stat source directory")
+	})
+
+	t.Run("refuses symlink entries", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation needs privileges on Windows")
+		}
+		tempDir := t.TempDir()
+		srcDir := filepath.Join(tempDir, "source")
+		require.NoError(t, os.MkdirAll(srcDir, 0755))
+		secret := filepath.Join(tempDir, "id_rsa")
+		require.NoError(t, os.WriteFile(secret, []byte("PRIVATE"), 0600))
+		link := filepath.Join(srcDir, "doc-x.json")
+		require.NoError(t, os.Symlink(secret, link))
+
+		err := copyDir(srcDir, filepath.Join(tempDir, "dest"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), link)
+		assert.NoFileExists(t, filepath.Join(tempDir, "dest", "doc-x.json"))
 	})
 }
 
