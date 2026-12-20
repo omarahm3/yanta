@@ -5,6 +5,7 @@ import {
 	createCodeBlockSpec,
 	type PartialBlock,
 } from "@blocknote/core";
+import { resolveExternalUrl } from "../shared/utils/openExternalUrl";
 import { UNKNOWN_BLOCK_TYPE, unknownBlockSpec } from "./extensions/unknownBlock";
 import {
 	type EditorBlockSpecMap,
@@ -42,12 +43,38 @@ function getConverter(
 	return cachedEditor;
 }
 
+function isSameHostUrl(value: string): boolean {
+	try {
+		const url = new URL(value, window.location.href);
+		return url.protocol === window.location.protocol && url.host === window.location.host;
+	} catch {
+		return false;
+	}
+}
+
+// Compares protocol + host rather than origin: non-special schemes such as
+// wails:// report origin "null", exactly like javascript: does.
+function stripUnsafeUrls(html: string): string {
+	const template = document.createElement("template");
+	template.innerHTML = html;
+	for (const element of template.content.querySelectorAll("[href],[src]")) {
+		for (const attr of ["href", "src"]) {
+			const value = element.getAttribute(attr);
+			if (value === null) continue;
+			if (resolveExternalUrl(value) || isSameHostUrl(value)) continue;
+			element.removeAttribute(attr);
+		}
+	}
+	return template.innerHTML;
+}
+
 /**
  * Converts a document's stored blocks JSON to read-only preview HTML using a
  * shared headless BlockNote instance purely as a converter — no editing
  * surface, no BlockNote React tree. Blocks are sanitized against the schema
  * (unknown types → placeholder, never a throw) and exported via
- * `blocksToHTMLLossy`. Returns "" for empty/unparseable/unexportable input.
+ * `blocksToHTMLLossy`, then every href/src that is neither an allowed external
+ * URL nor same-host is removed. Returns "" for empty/unparseable/unexportable input.
  */
 export function blocksJsonToPreviewHTML(
 	blocksJson: string,
@@ -73,7 +100,7 @@ export function blocksJsonToPreviewHTML(
 	}
 	const knownTypes = new Set(Object.keys(editor.schema.blockSpecs));
 	try {
-		return editor.blocksToHTMLLossy(sanitizeUnknownBlocks(blocks, knownTypes));
+		return stripUnsafeUrls(editor.blocksToHTMLLossy(sanitizeUnknownBlocks(blocks, knownTypes)));
 	} catch (error) {
 		console.warn("[preview] failed to export document to HTML", error);
 		return "";
