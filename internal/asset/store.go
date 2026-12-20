@@ -3,9 +3,12 @@ package asset
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
+
+var ErrNotFound = errors.New("asset not found")
 
 type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
@@ -39,19 +42,22 @@ func (s *Store) UpsertTx(ctx context.Context, q queryer, asset *Asset) (bool, er
 	}
 
 	upsertSQL := `
-		INSERT INTO asset (hash, ext, bytes, mime, created_at)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO asset (hash, ext, bytes, mime, created_at, touched_at)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(hash) DO UPDATE SET
 			ext = excluded.ext,
 			bytes = excluded.bytes,
-			mime = excluded.mime
+			mime = excluded.mime,
+			touched_at = excluded.touched_at
 	`
+	createdAt := asset.CreatedAt.Format(time.RFC3339Nano)
 	_, err = q.ExecContext(ctx, upsertSQL,
 		asset.Hash,
 		asset.Ext,
 		asset.Bytes,
 		asset.MIME,
-		asset.CreatedAt.Format(time.RFC3339Nano),
+		createdAt,
+		createdAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("upserting asset: %w", err)
@@ -86,7 +92,7 @@ func (s *Store) GetByHashTx(ctx context.Context, q queryer, hash string) (*Asset
 		&createdStr,
 	)
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("asset not found: %s", hash)
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, hash)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("querying asset: %w", err)
@@ -167,6 +173,10 @@ func (s *Store) UnlinkFromDocumentTx(ctx context.Context, q queryer, hash, docPa
 		return fmt.Errorf("document path cannot be empty")
 	}
 
+	if _, err := q.ExecContext(ctx, `UPDATE asset SET touched_at = ? WHERE hash = ?`, time.Now().Format(time.RFC3339Nano), hash); err != nil {
+		return fmt.Errorf("touching asset before unlink: %w", err)
+	}
+
 	query := `DELETE FROM doc_asset WHERE path = ? AND hash = ?`
 	result, err := q.ExecContext(ctx, query, docPath, hash)
 	if err != nil {
@@ -239,12 +249,10 @@ func (s *Store) GetOrphanedAssets(ctx context.Context) ([]*Asset, error) {
 }
 
 func (s *Store) GetOrphanedAssetsTx(ctx context.Context, q queryer) ([]*Asset, error) {
-	// Grace period: don't consider assets created in the last 5 minutes as orphans.
-	// This protects against race conditions where:
-	// 1. Asset is uploaded but not yet linked (transaction isolation)
-	// 2. Frontend LinkToDocument hasn't run yet
-	// 3. Concurrent save operations are still in progress
-	gracePeriod := time.Now().Add(-5 * time.Minute).Format(time.RFC3339Nano)
+	// The grace period counts from the last upload or unlink (touched_at), so an
+	// image removed by an autosave mid cut/paste or undo survives until the next
+	// save re-links it, as does an upload whose doc has not been indexed yet.
+	gracePeriod := time.Now().Add(-24 * time.Hour).Format(time.RFC3339Nano)
 
 	query := `
 		SELECT a.hash, a.ext, a.bytes, a.mime, a.created_at
@@ -252,7 +260,7 @@ func (s *Store) GetOrphanedAssetsTx(ctx context.Context, q queryer) ([]*Asset, e
 		WHERE NOT EXISTS (
 			SELECT 1 FROM doc_asset da WHERE da.hash = a.hash
 		)
-		AND a.created_at < ?
+		AND a.touched_at < ?
 		ORDER BY a.created_at DESC
 	`
 
@@ -295,6 +303,11 @@ func (s *Store) UnlinkAllFromDocument(ctx context.Context, docPath string) error
 func (s *Store) UnlinkAllFromDocumentTx(ctx context.Context, q queryer, docPath string) error {
 	if docPath == "" {
 		return fmt.Errorf("document path cannot be empty")
+	}
+
+	touchSQL := `UPDATE asset SET touched_at = ? WHERE hash IN (SELECT hash FROM doc_asset WHERE path = ?)`
+	if _, err := q.ExecContext(ctx, touchSQL, time.Now().Format(time.RFC3339Nano), docPath); err != nil {
+		return fmt.Errorf("touching assets before unlink: %w", err)
 	}
 
 	query := `DELETE FROM doc_asset WHERE path = ?`

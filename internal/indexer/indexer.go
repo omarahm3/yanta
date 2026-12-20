@@ -91,14 +91,28 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 			continue
 		}
 
+		existing, err := idx.projectStore.GetByAlias(ctx, projectAlias)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("looking up project %s: %w", projectAlias, err)
+		}
+		if existing == nil {
+			archivedOnly := true
+			archived, err := idx.projectStore.Get(ctx, &project.GetFilters{Alias: &projectAlias, Archived: &archivedOnly})
+			if err != nil {
+				return fmt.Errorf("looking up archived project %s: %w", projectAlias, err)
+			}
+			if len(archived) > 0 {
+				continue
+			}
+		}
+
 		if idx.vault.ProjectMetadataExists(projectAlias) {
 			metadata, err := idx.vault.ReadProjectMetadata(projectAlias)
 			if err != nil {
 				return fmt.Errorf("reading metadata for %s: %w", projectAlias, err)
 			}
 
-			existing, err := idx.projectStore.GetByAlias(ctx, projectAlias)
-			if err == nil {
+			if existing != nil {
 				if existing.Name != metadata.Name || existing.StartDate != metadata.StartDate || existing.EndDate != metadata.EndDate {
 					existing.Name = metadata.Name
 					existing.StartDate = metadata.StartDate
@@ -124,8 +138,7 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 				}
 			}
 		} else {
-			_, err := idx.projectStore.GetByAlias(ctx, projectAlias)
-			if err != nil {
+			if existing == nil {
 				aliasWithoutAt := strings.TrimPrefix(projectAlias, "@")
 				name := strings.ReplaceAll(aliasWithoutAt, "-", " ")
 				name = strutil.ToTitle(name)
@@ -239,12 +252,44 @@ func (idx *Indexer) ScanAndIndexVault(ctx context.Context) ([]string, error) {
 		}
 	}
 
+	if err := idx.pruneMissingDocuments(ctx); err != nil {
+		return nil, fmt.Errorf("pruning missing documents: %w", err)
+	}
+
 	// Index all journals
 	if err := idx.IndexAllJournals(ctx); err != nil {
 		logger.Warnf("failed to index journals: %v", err)
 	}
 
 	return corruptPaths, nil
+}
+
+// pruneMissingDocuments stats each row's file instead of comparing against the
+// scanned set, so a document created while the scan was running is kept.
+func (idx *Indexer) pruneMissingDocuments(ctx context.Context) error {
+	docs, err := idx.docStore.Get(ctx, &document.GetFilters{IncludeDeleted: true})
+	if err != nil {
+		return fmt.Errorf("listing documents: %w", err)
+	}
+
+	for _, d := range docs {
+		full, err := idx.vault.DocumentPath(d.Path)
+		if err != nil {
+			return fmt.Errorf("resolving path %s: %w", d.Path, err)
+		}
+		_, statErr := os.Stat(full)
+		if statErr == nil {
+			continue
+		}
+		if !os.IsNotExist(statErr) {
+			return fmt.Errorf("stating %s: %w", d.Path, statErr)
+		}
+		if err := idx.RemoveDocumentCompletely(ctx, d.Path); err != nil {
+			return fmt.Errorf("removing %s: %w", d.Path, err)
+		}
+	}
+
+	return nil
 }
 
 func (idx *Indexer) emitProgress(current, total int, message string) {
@@ -384,34 +429,45 @@ func (idx *Indexer) IndexDocument(ctx context.Context, docPath string) error {
 			if i == -1 {
 				continue
 			}
-			hash, _, err := asset.ParseAssetRef(url[i:])
+			hash, ext, err := asset.ParseAssetRef(url[i:])
 			if err != nil {
 				continue
 			}
 
-			// Check if asset exists before trying to link.
-			// If asset doesn't exist yet (e.g., upload still in progress), skip gracefully.
-			// The frontend has a fallback mechanism via LinkToDocument to handle this case.
-			existingAsset, checkErr := idx.assetStore.GetByHashTx(ctx, tx, hash)
+			_, checkErr := idx.assetStore.GetByHashTx(ctx, tx, hash)
+			if checkErr != nil && !errors.Is(checkErr, asset.ErrNotFound) {
+				return fmt.Errorf("looking up asset %s: %w", hash, checkErr)
+			}
 			if checkErr != nil {
-				// Asset not visible in this transaction - expected during concurrent upload+save.
-				// Frontend will link via LinkToDocument after both transactions complete.
-				logger.WithFields(map[string]any{
-					"hash":    hash,
-					"docPath": docPath,
-				}).Debug("asset not yet visible in transaction, frontend will link")
-				continue
+				// No row (DB rebuilt, or upload not committed yet): rebuild it from the
+				// vault file. A ref with no file stays unlinked; the next save's
+				// re-index plus the orphan grace period cover an in-flight upload.
+				if ext == "" {
+					continue
+				}
+				fi, statErr := os.Stat(filepath.Join(idx.vault.AssetsPath(doc.ProjectAlias), hash+ext))
+				if os.IsNotExist(statErr) {
+					continue
+				}
+				if statErr != nil {
+					return fmt.Errorf("stating asset %s%s: %w", hash, ext, statErr)
+				}
+				if !fi.Mode().IsRegular() || fi.Size() == 0 {
+					continue
+				}
+				if _, err := idx.assetStore.UpsertTx(ctx, tx, &asset.Asset{
+					Hash:      hash,
+					Ext:       ext,
+					Bytes:     fi.Size(),
+					MIME:      asset.DetectMIME(ext),
+					CreatedAt: time.Now(),
+				}); err != nil {
+					return fmt.Errorf("rebuilding asset row %s: %w", hash, err)
+				}
 			}
 
-			logger.WithFields(map[string]any{
-				"hash":    hash,
-				"docPath": docPath,
-				"ext":     existingAsset.Ext,
-			}).Debug("asset exists, proceeding to link")
-
 			if err := idx.assetStore.LinkToDocumentTx(ctx, tx, hash, docPath); err != nil {
-				// Log but don't fail - asset linking is not critical for document save.
-				// Frontend will handle via LinkToDocument if needed.
+				// Asset linking is not critical for document save; the next save re-links.
 				logger.WithError(err).WithFields(map[string]any{
 					"hash":    hash,
 					"docPath": docPath,
@@ -496,11 +552,6 @@ func (idx *Indexer) ClearIndex(ctx context.Context) error {
 	err = idx.ftsStore.DeleteAllJournalEntriesTx(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("clearing fts_journal: %w", err)
-	}
-
-	_, err = tx.ExecContext(ctx, "DELETE FROM doc")
-	if err != nil {
-		return fmt.Errorf("clearing doc table: %w", err)
 	}
 
 	if err = tx.Commit(); err != nil {

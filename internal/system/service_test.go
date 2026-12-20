@@ -310,6 +310,64 @@ func TestService_ReindexDatabase(t *testing.T) {
 		paths, err := ftsStore.Search(ctx, "Will Delete")
 		require.NoError(t, err)
 		assert.Equal(t, 0, len(paths), "deleted document should not be in index")
+
+		var count int
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM doc").Scan(&count))
+		assert.Equal(t, 0, count, "row for a deleted file should be pruned")
+	})
+
+	t.Run("keeps asset links with an archived project on disk", func(t *testing.T) {
+		db := testutil.SetupTestDB(t)
+		defer testutil.CleanupTestDB(t, db)
+
+		v, err := vault.New(vault.Config{RootPath: t.TempDir()})
+		require.NoError(t, err)
+
+		docStore := document.NewStore(db)
+		projectStore := project.NewStore(db)
+		ftsStore := search.NewStore(db)
+		assetStore := asset.NewStore(db)
+		assetService := asset.NewService(asset.ServiceConfig{DB: db, Store: assetStore, Vault: v, SyncManager: git.NewMockSyncManager()})
+		idx := indexer.New(db, v, docStore, projectStore, ftsStore, tag.NewStore(db), link.NewStore(db), assetStore, git.NewMockSyncManager(), events.NewEventBus())
+
+		_, err = db.Exec("INSERT INTO project (id, alias, name) VALUES ('test-id', '@test-project', 'Test')")
+		require.NoError(t, err)
+		_, err = db.Exec("INSERT INTO project (id, alias, name, deleted_at) VALUES ('arch-id', '@archived', 'Archived', '2026-01-01T00:00:00Z')")
+		require.NoError(t, err)
+		require.NoError(t, v.WriteProjectMetadata(&vault.ProjectMetadata{Alias: "@archived", Name: "Archived", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}))
+
+		data := []byte("manual reindex image")
+		hash := asset.ComputeHash(data)
+		require.NoError(t, os.MkdirAll(v.AssetsPath("@test-project"), 0755))
+		assetPath := filepath.Join(v.AssetsPath("@test-project"), hash+".png")
+		require.NoError(t, os.WriteFile(assetPath, data, 0644))
+		_, err = assetStore.Upsert(context.Background(), &asset.Asset{Hash: hash, Ext: ".png", Bytes: int64(len(data)), MIME: "image/png", CreatedAt: time.Now().Add(-48 * time.Hour)})
+		require.NoError(t, err)
+
+		canvasPath := "projects/@test-project/doc-canvas-manual-reindex.json"
+		require.NoError(t, document.NewFileWriter(v).WriteFile(canvasPath, &document.DocumentFile{
+			Meta:   document.DocumentMeta{Project: "@test-project", Title: "Canvas", Created: time.Now(), Updated: time.Now()},
+			Kind:   document.DocumentKindCanvas,
+			Scene:  json.RawMessage(`{"elements":[],"appState":{}}`),
+			Assets: map[string]string{"file1": fmt.Sprintf("/assets/@test-project/%s.png", hash)},
+		}))
+
+		ctx := context.Background()
+		require.NoError(t, idx.IndexDocument(ctx, canvasPath))
+
+		service := NewService(db, events.NewEventBus())
+		service.SetIndexer(idx)
+		require.NoError(t, service.ReindexDatabase(ctx))
+
+		linked, err := assetStore.GetDocumentAssets(ctx, canvasPath)
+		require.NoError(t, err)
+		assert.Len(t, linked, 1)
+
+		deleted, err := assetService.CleanupOrphans(ctx, "@test-project")
+		require.NoError(t, err)
+		assert.Equal(t, 0, deleted)
+		_, err = os.Stat(assetPath)
+		assert.NoError(t, err, "asset file must survive reindex + cleanup")
 	})
 
 }
