@@ -5,6 +5,7 @@ package backup
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -14,15 +15,25 @@ import (
 	"sync"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"yanta/internal/config"
 	"yanta/internal/logger"
 	"yanta/internal/paths"
 )
 
-type Service struct{}
+type Service struct {
+	onRestoreStaged func()
+}
 
 func NewService() *Service {
 	return &Service{}
+}
+
+// SetRestoreStagedHandler sets what Restore runs once a restore is staged,
+// normally an app restart so ApplyPendingRestore can swap it in.
+func (s *Service) SetRestoreStagedHandler(handler func()) {
+	s.onRestoreStaged = handler
 }
 
 // CreateBackup creates a timestamped backup of the data directory
@@ -75,17 +86,34 @@ func (s *Service) CreateBackup(dataDir string) error {
 		return fmt.Errorf("failed to copy vault directory: %w", err)
 	}
 
-	// Copy database
 	dbSrc := paths.GetDatabasePath()
 	dbDest := filepath.Join(backupPath, "yanta.db")
-	if err := copyFile(dbSrc, dbDest); err != nil {
-		// Cleanup failed backup
+	if err := snapshotDatabase(dbSrc, dbDest); err != nil {
 		os.RemoveAll(backupPath)
-		return fmt.Errorf("failed to copy database: %w", err)
+		return fmt.Errorf("failed to snapshot database: %w", err)
 	}
 
 	logger.WithField("backupPath", backupPath).Info("backup created successfully")
 
+	return nil
+}
+
+// snapshotDatabase writes a consistent copy of the SQLite database at src to
+// dst with VACUUM INTO, so frames still in the live WAL are included.
+func snapshotDatabase(src, dst string) error {
+	if _, err := os.Stat(src); err != nil {
+		return fmt.Errorf("database not found: %w", err)
+	}
+
+	conn, err := sql.Open("sqlite", src)
+	if err != nil {
+		return fmt.Errorf("opening database: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.Exec("VACUUM INTO ?", dst); err != nil {
+		return fmt.Errorf("vacuum into %s: %w", dst, err)
+	}
 	return nil
 }
 
@@ -114,9 +142,31 @@ func (s *Service) ListBackups(dataDir string) ([]BackupInfo, error) {
 		return nil, fmt.Errorf("data directory path is empty")
 	}
 
+	backups, err := listBackupDirs()
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range backups {
+		size, err := calculateDirSize(backups[i].Path)
+		if err != nil {
+			logger.WithFields(map[string]any{
+				"path":  backups[i].Path,
+				"error": err.Error(),
+			}).Warn("failed to calculate backup size")
+			continue
+		}
+		backups[i].Size = size
+	}
+
+	return backups, nil
+}
+
+// listBackupDirs returns the timestamped backup directories, newest first,
+// without computing their sizes.
+func listBackupDirs() ([]BackupInfo, error) {
 	backupsPath := paths.GetBackupsPath()
 
-	// Check if backups directory exists
 	if _, err := os.Stat(backupsPath); os.IsNotExist(err) {
 		return []BackupInfo{}, nil
 	}
@@ -132,9 +182,6 @@ func (s *Service) ListBackups(dataDir string) ([]BackupInfo, error) {
 			continue
 		}
 
-		backupPath := filepath.Join(backupsPath, entry.Name())
-
-		// Parse timestamp from directory name
 		timestamp, err := time.Parse("2006-01-02_15-04-05", entry.Name())
 		if err != nil {
 			logger.WithFields(map[string]any{
@@ -144,24 +191,12 @@ func (s *Service) ListBackups(dataDir string) ([]BackupInfo, error) {
 			continue
 		}
 
-		// Calculate backup size
-		size, err := calculateDirSize(backupPath)
-		if err != nil {
-			logger.WithFields(map[string]any{
-				"path":  backupPath,
-				"error": err.Error(),
-			}).Warn("failed to calculate backup size")
-			size = 0
-		}
-
 		backups = append(backups, BackupInfo{
 			Timestamp: timestamp,
-			Path:      backupPath,
-			Size:      size,
+			Path:      filepath.Join(backupsPath, entry.Name()),
 		})
 	}
 
-	// Sort by timestamp, newest first
 	sort.Slice(backups, func(i, j int) bool {
 		return backups[i].Timestamp.After(backups[j].Timestamp)
 	})
@@ -169,7 +204,8 @@ func (s *Service) ListBackups(dataDir string) ([]BackupInfo, error) {
 	return backups, nil
 }
 
-// RestoreBackup restores data from a backup
+// RestoreBackup snapshots the current data, then stages the backup in
+// paths.GetRestoreStagingPath() for ApplyPendingRestore. Live files are not touched.
 func (s *Service) RestoreBackup(dataDir, backupPath string) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return fmt.Errorf("data directory path is empty")
@@ -179,7 +215,11 @@ func (s *Service) RestoreBackup(dataDir, backupPath string) error {
 		return fmt.Errorf("backup path is empty")
 	}
 
-	// Validate backup path exists
+	backupPath, err := resolveBackupDir(backupPath)
+	if err != nil {
+		return err
+	}
+
 	info, err := os.Stat(backupPath)
 	if os.IsNotExist(err) {
 		return fmt.Errorf("backup does not exist: %s", backupPath)
@@ -206,30 +246,97 @@ func (s *Service) RestoreBackup(dataDir, backupPath string) error {
 	logger.WithFields(map[string]any{
 		"dataDir":    dataDir,
 		"backupPath": backupPath,
-	}).Info("restoring backup")
+	}).Info("staging backup restore")
 
-	// Remove existing vault
+	if err := s.CreateBackup(dataDir); err != nil {
+		return fmt.Errorf("pre-restore snapshot: %w", err)
+	}
+
+	staging := paths.GetRestoreStagingPath()
+	partial := staging + ".partial"
+	if err := os.RemoveAll(partial); err != nil {
+		return fmt.Errorf("failed to clear partial restore staging: %w", err)
+	}
+	if err := copyDir(vaultBackup, filepath.Join(partial, "vault")); err != nil {
+		os.RemoveAll(partial)
+		return fmt.Errorf("failed to stage vault: %w", err)
+	}
+	if err := copyFile(dbBackup, filepath.Join(partial, "yanta.db")); err != nil {
+		os.RemoveAll(partial)
+		return fmt.Errorf("failed to stage database: %w", err)
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		os.RemoveAll(partial)
+		return fmt.Errorf("failed to clear restore staging: %w", err)
+	}
+	if err := os.Rename(partial, staging); err != nil {
+		os.RemoveAll(partial)
+		return fmt.Errorf("failed to finalize restore staging: %w", err)
+	}
+
+	logger.WithField("backupPath", backupPath).Info("backup restore staged")
+
+	return nil
+}
+
+// ApplyPendingRestore swaps a restore staged by RestoreBackup into place. It
+// must run before the database is opened. Each step keys on what is still in
+// staging, so an interrupted apply resumes on the next launch.
+func ApplyPendingRestore() error {
+	staging := paths.GetRestoreStagingPath()
+	if _, err := os.Stat(staging); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("checking restore staging: %w", err)
+	}
+
 	vaultPath := paths.GetVaultPath()
-	if err := os.RemoveAll(vaultPath); err != nil {
-		return fmt.Errorf("failed to remove existing vault: %w", err)
+	previousVault := vaultPath + ".pre-restore"
+	stagedVault := filepath.Join(staging, "vault")
+	if _, err := os.Stat(stagedVault); err == nil {
+		if _, err := os.Stat(vaultPath); err == nil {
+			if err := os.RemoveAll(previousVault); err != nil {
+				return fmt.Errorf("clearing previous vault: %w", err)
+			}
+			if err := os.Rename(vaultPath, previousVault); err != nil {
+				return fmt.Errorf("moving current vault aside: %w", err)
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("checking vault: %w", err)
+		}
+		if err := os.Rename(stagedVault, vaultPath); err != nil {
+			if rbErr := os.Rename(previousVault, vaultPath); rbErr != nil {
+				return fmt.Errorf("swapping in restored vault: %w (rollback failed: %v)", err, rbErr)
+			}
+			return fmt.Errorf("swapping in restored vault: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("checking staged vault: %w", err)
 	}
 
-	// Restore vault
-	if err := copyDir(vaultBackup, vaultPath); err != nil {
-		return fmt.Errorf("failed to restore vault directory: %w", err)
+	stagedDB := filepath.Join(staging, "yanta.db")
+	if _, err := os.Stat(stagedDB); err == nil {
+		dbPath := paths.GetDatabasePath()
+		for _, sidecar := range []string{dbPath + "-wal", dbPath + "-shm"} {
+			if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("removing %s: %w", sidecar, err)
+			}
+		}
+		if err := os.Rename(stagedDB, dbPath); err != nil {
+			return fmt.Errorf("swapping in restored database: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("checking staged database: %w", err)
 	}
 
-	// Restore database
-	dbPath := paths.GetDatabasePath()
-	if err := os.Remove(dbPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to remove existing database: %w", err)
+	if err := os.RemoveAll(previousVault); err != nil {
+		return fmt.Errorf("removing previous vault: %w", err)
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return fmt.Errorf("removing restore staging: %w", err)
 	}
 
-	if err := copyFile(dbBackup, dbPath); err != nil {
-		return fmt.Errorf("failed to restore database: %w", err)
-	}
-
-	logger.WithField("backupPath", backupPath).Info("backup restored successfully")
+	logger.Info("pending backup restore applied")
 
 	return nil
 }
@@ -240,7 +347,11 @@ func (s *Service) DeleteBackup(backupPath string) error {
 		return fmt.Errorf("backup path is empty")
 	}
 
-	// Validate backup path exists
+	backupPath, err := resolveBackupDir(backupPath)
+	if err != nil {
+		return err
+	}
+
 	info, err := os.Stat(backupPath)
 	if os.IsNotExist(err) {
 		return fmt.Errorf("backup does not exist: %s", backupPath)
@@ -250,26 +361,6 @@ func (s *Service) DeleteBackup(backupPath string) error {
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("backup path is not a directory: %s", backupPath)
-	}
-
-	// Ensure backup is strictly inside the backups directory (safety check).
-	// A prefix match alone would accept sibling dirs like "<backups>2" and the
-	// backups root itself.
-	backupsPath := paths.GetBackupsPath()
-	absBackupPath, err := filepath.Abs(backupPath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve backup path: %w", err)
-	}
-
-	absBackupsPath, err := filepath.Abs(backupsPath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve backups path: %w", err)
-	}
-
-	rel, err := filepath.Rel(absBackupsPath, absBackupPath)
-	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." ||
-		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("backup path is outside backups directory")
 	}
 
 	logger.WithField("backupPath", backupPath).Info("deleting backup")
@@ -283,14 +374,40 @@ func (s *Service) DeleteBackup(backupPath string) error {
 	return nil
 }
 
+// resolveBackupDir returns the absolute backupPath, requiring it to be a direct
+// child of the backups directory named with a backup timestamp.
+func resolveBackupDir(backupPath string) (string, error) {
+	abs, err := filepath.Abs(backupPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve backup path: %w", err)
+	}
+	absBackups, err := filepath.Abs(paths.GetBackupsPath())
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve backups path: %w", err)
+	}
+	if filepath.Dir(abs) != absBackups {
+		return "", fmt.Errorf("backup path is outside backups directory")
+	}
+	if _, err := time.Parse("2006-01-02_15-04-05", filepath.Base(abs)); err != nil {
+		return "", fmt.Errorf("invalid backup name %q", filepath.Base(abs))
+	}
+	return abs, nil
+}
+
 // PruneOldBackups removes old backups keeping only maxBackups most recent ones
+// A maxBackups of 0 keeps every backup.
 func (s *Service) PruneOldBackups(dataDir string, maxBackups int) error {
-	if maxBackups <= 0 {
-		return fmt.Errorf("maxBackups must be greater than 0")
+	if strings.TrimSpace(dataDir) == "" {
+		return fmt.Errorf("data directory path is empty")
+	}
+	if maxBackups < 0 {
+		return fmt.Errorf("maxBackups must not be negative")
+	}
+	if maxBackups == 0 {
+		return nil
 	}
 
-	// Get list of all backups (sorted newest first)
-	backups, err := s.ListBackups(dataDir)
+	backups, err := listBackupDirs()
 	if err != nil {
 		return fmt.Errorf("failed to list backups: %w", err)
 	}
@@ -339,8 +456,13 @@ func (s *Service) GetBackups(ctx context.Context) ([]BackupInfo, error) {
 	return backups, nil
 }
 
-// Restore restores data from a specific backup
+// Restore stages a specific backup and runs the restore-staged handler so the
+// next launch applies it.
 func (s *Service) Restore(ctx context.Context, backupPath string) error {
+	if s.onRestoreStaged == nil {
+		return fmt.Errorf("restore staged handler is not set")
+	}
+
 	dataDir := config.GetDataDirectory()
 
 	logger.WithFields(map[string]any{
@@ -353,6 +475,7 @@ func (s *Service) Restore(ctx context.Context, backupPath string) error {
 		return fmt.Errorf("failed to restore backup: %w", err)
 	}
 
+	s.onRestoreStaged()
 	return nil
 }
 
