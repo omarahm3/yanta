@@ -1,6 +1,78 @@
 package window
 
-import "github.com/wailsapp/wails/v3/pkg/application"
+import (
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"yanta/internal/config"
+	"yanta/internal/logger"
+)
+
+// GeometryWriter keeps the latest window geometry in memory and persists it
+// after a trailing debounce, so a drag does not rewrite config.toml per event.
+type GeometryWriter struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	last    config.WindowGeometry
+	pending bool
+	delay   time.Duration
+	persist func(config.WindowGeometry) error
+}
+
+func NewGeometryWriter(initial config.WindowGeometry, delay time.Duration, persist func(config.WindowGeometry) error) *GeometryWriter {
+	return &GeometryWriter{last: initial, delay: delay, persist: persist}
+}
+
+func (w *GeometryWriter) Last() config.WindowGeometry {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.last
+}
+
+func (w *GeometryWriter) Schedule(g config.WindowGeometry) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.last = g
+	w.pending = true
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	w.timer = time.AfterFunc(w.delay, func() {
+		if err := w.Flush(); err != nil {
+			logger.Errorf("failed to save window geometry: %v", err)
+		}
+	})
+}
+
+func (w *GeometryWriter) Flush() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	if !w.pending {
+		return nil
+	}
+	w.pending = false
+	return w.persist(w.last)
+}
+
+// GeometryToSave decides what to persist for the current window state. Minimised
+// and fullscreen bounds are transient (Windows parks minimised windows at
+// -32000), so they are never saved; maximised keeps the previous normal bounds.
+func GeometryToSave(prev config.WindowGeometry, bounds application.Rect, maximised, minimised, fullscreen bool) (config.WindowGeometry, bool) {
+	if minimised || fullscreen {
+		return prev, false
+	}
+	if maximised {
+		prev.Maximised = true
+		return prev, true
+	}
+	return config.WindowGeometry{X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height}, true
+}
 
 // ClampToVisibleArea takes a saved window rect and a list of screens, and returns
 // a corrected rect that's guaranteed to be visible on at least one screen.

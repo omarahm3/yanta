@@ -2,9 +2,12 @@ package window
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"yanta/internal/config"
 )
 
 func TestClampToVisibleArea_EmptyScreens(t *testing.T) {
@@ -208,4 +211,40 @@ func TestClampToVisibleArea_SecondaryMonitor_NonZeroOrigin(t *testing.T) {
 	assert.Equal(t, 200, result.Y)
 	assert.Equal(t, 1200, result.Width)
 	assert.Equal(t, 900, result.Height)
+}
+
+func TestGeometryToSave(t *testing.T) {
+	prev := config.WindowGeometry{X: 10, Y: 20, Width: 900, Height: 700}
+
+	_, ok := GeometryToSave(prev, application.Rect{X: -32000, Y: -32000, Width: 160, Height: 28}, false, true, false)
+	assert.False(t, ok, "minimised")
+
+	_, ok = GeometryToSave(prev, application.Rect{X: 0, Y: 0, Width: 2560, Height: 1440}, false, false, true)
+	assert.False(t, ok, "fullscreen")
+
+	geom, ok := GeometryToSave(prev, application.Rect{X: 0, Y: 0, Width: 2560, Height: 1400}, true, false, false)
+	assert.True(t, ok)
+	assert.Equal(t, config.WindowGeometry{X: 10, Y: 20, Width: 900, Height: 700, Maximised: true}, geom)
+
+	geom, ok = GeometryToSave(prev, application.Rect{X: 50, Y: 60, Width: 800, Height: 600}, false, false, false)
+	assert.True(t, ok)
+	assert.Equal(t, config.WindowGeometry{X: 50, Y: 60, Width: 800, Height: 600}, geom)
+}
+
+func TestGeometryWriterCoalesces(t *testing.T) {
+	var persisted []config.WindowGeometry
+	w := NewGeometryWriter(config.WindowGeometry{X: -1}, time.Hour, func(g config.WindowGeometry) error {
+		persisted = append(persisted, g)
+		return nil
+	})
+
+	for x := 1; x <= 50; x++ {
+		w.Schedule(config.WindowGeometry{X: x, Width: 800, Height: 600})
+	}
+	assert.Equal(t, 50, w.Last().X)
+	assert.NoError(t, w.Flush())
+	assert.NoError(t, w.Flush())
+
+	assert.Len(t, persisted, 1)
+	assert.Equal(t, 50, persisted[0].X)
 }
