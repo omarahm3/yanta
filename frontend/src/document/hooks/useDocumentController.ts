@@ -489,6 +489,7 @@ export function useDocumentController({
 			if (!documentPath) return;
 
 			try {
+				await refreshHash();
 				const currentTags = await GetDocumentTags(documentPath);
 				setTags(currentTags);
 			} catch (err) {
@@ -514,7 +515,7 @@ export function useDocumentController({
 			if (unsubscribeTags) unsubscribeTags();
 			if (unsubscribeExternalChange) unsubscribeExternalChange();
 		};
-	}, [documentPath, setTags]);
+	}, [documentPath, setTags, refreshHash]);
 
 	const handleReloadFromDisk = useCallback(async () => {
 		if (!documentPath) return;
