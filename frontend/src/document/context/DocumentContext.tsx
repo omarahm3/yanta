@@ -9,6 +9,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { TIMEOUTS } from "../../config/timeouts";
 import { DocumentServiceWrapper } from "../../shared/services/DocumentService";
 import type { Document } from "../../shared/types/Document";
 
@@ -41,6 +42,7 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 	// Monotonic request id so overlapping loadDocuments calls (e.g. rapid project
 	// switching) cannot resolve out of order and render stale documents.
 	const latestRequestRef = useRef(0);
+	const externalChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const fetchDocuments = useCallback(
 		async (projectAlias: string, includeArchived: boolean, showLoading: boolean) => {
@@ -120,7 +122,11 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 		});
 
 		const unsubscribeExternalChange = Events.On("yanta/entry/external-change", () => {
-			void refreshDocuments();
+			if (externalChangeTimerRef.current) clearTimeout(externalChangeTimerRef.current);
+			externalChangeTimerRef.current = setTimeout(() => {
+				externalChangeTimerRef.current = null;
+				void refreshDocuments();
+			}, TIMEOUTS.externalChangeRefreshDebounceMs);
 		});
 
 		return () => {
@@ -129,6 +135,10 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 			unsubscribeDeleted();
 			unsubscribeRestored();
 			unsubscribeExternalChange();
+			if (externalChangeTimerRef.current) {
+				clearTimeout(externalChangeTimerRef.current);
+				externalChangeTimerRef.current = null;
+			}
 		};
 	}, [refreshDocuments]);
 

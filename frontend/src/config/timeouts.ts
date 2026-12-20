@@ -9,6 +9,8 @@ export const TIMEOUTS = {
 	savedStateDisplayMs: 3000,
 	welcomeDelayMs: 500,
 	savePersistenceDebounceMs: 500,
+	/** Coalesces bursts of watcher external-change events (git pull, sync) into one document list refresh. */
+	externalChangeRefreshDebounceMs: 300,
 	/** Search input debounce (Search page). */
 	searchDebounceMs: 300,
 	/** Document picker filter debounce (EmptyPaneDocumentPicker). */
