@@ -164,10 +164,13 @@ function GlobalSearchInner({
 			if (key === "ArrowDown" || (ctrlKey && (key === "n" || key === "j"))) {
 				event.preventDefault();
 				moveSelection(1);
+				inputRef.current?.focus();
 			} else if (key === "ArrowUp" || (ctrlKey && (key === "p" || key === "k"))) {
 				event.preventDefault();
 				moveSelection(-1);
+				inputRef.current?.focus();
 			} else if (key === "Enter") {
+				if (event.target instanceof Element && event.target.closest("button, a[href]")) return;
 				event.preventDefault();
 				if (mod && !shiftKey) {
 					openItem(items[safeIndex], true);
@@ -194,6 +197,7 @@ function GlobalSearchInner({
 	return (
 		<DialogContent
 			showCloseButton={false}
+			onKeyDown={handleKeyDown}
 			className="flex h-[min(70vh,560px)] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-4xl"
 		>
 			<DialogTitle className="sr-only">Search all documents</DialogTitle>
@@ -201,7 +205,7 @@ function GlobalSearchInner({
 				Search your documents and notes, then press Enter to open one.
 			</DialogDescription>
 
-			<div className="flex h-full flex-col" onKeyDown={handleKeyDown}>
+			<div className="flex h-full flex-col">
 				<div
 					data-slot="command-input-wrapper"
 					className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4"

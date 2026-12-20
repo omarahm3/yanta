@@ -156,4 +156,20 @@ describe("GlobalSearch finder", () => {
 
 		expect((await screen.findAllByText("Recent Doc")).length).toBeGreaterThan(0);
 	});
+
+	it("lets a focused Copy link button keep Enter and returns focus to the input on arrows", async () => {
+		render(<GlobalSearch onNavigate={onNavigate} />);
+		act(() => useGlobalSearchStore.getState().open());
+
+		const input = await screen.findByRole("combobox");
+		fireEvent.change(input, { target: { value: "auth" } });
+		const copyLink = await screen.findByRole("button", { name: "Copy link" });
+
+		fireEvent.keyDown(copyLink, { key: "Enter" });
+		expect(onNavigate).not.toHaveBeenCalled();
+
+		copyLink.focus();
+		fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowDown" });
+		expect(document.activeElement).toBe(input);
+	});
 });
