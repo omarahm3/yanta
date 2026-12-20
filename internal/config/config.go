@@ -2,6 +2,7 @@
 package config
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -381,9 +382,15 @@ func MCPDiscoveryPath() string {
 	return filepath.Join(GetAppRootDirectory(), "mcp.json")
 }
 
+// testIsolatedEnvVar mirrors testenv.IsolatedEnvVar; config cannot import testenv.
+const testIsolatedEnvVar = "YANTA_TEST_ISOLATED"
+
 func getAppRootDirectory() (string, error) {
 	if envDir := os.Getenv("YANTA_HOME"); envDir != "" {
 		return envDir, nil
+	}
+	if flag.Lookup("test.v") != nil && os.Getenv(testIsolatedEnvVar) == "" {
+		return "", fmt.Errorf("refusing to use the real ~/.yanta under go test; call testenv.SetTestHome or testenv.SetTestAppHome first")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
