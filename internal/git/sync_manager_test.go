@@ -10,32 +10,23 @@ import (
 	"time"
 	"yanta/internal/config"
 	"yanta/internal/db"
+	"yanta/internal/testenv"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// setupTestConfig sets up a test config and returns a cleanup function
+// setupTestConfig points the config at an isolated home and returns a cleanup function
 func setupTestConfig(t *testing.T, tempDir string, gitCfg config.GitSyncConfig) func() {
 	t.Helper()
 
-	// Save current config
-	originalDataDir := config.GetDataDirectory()
-	originalGitCfg := config.GetGitSyncConfig()
-
-	// Setup test config
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(tempDir))
 	require.NoError(t, config.SetGitSyncConfig(gitCfg))
 
-	// Return cleanup function
-	return func() {
-		config.ResetForTesting()
-		require.NoError(t, config.Init())
-		require.NoError(t, config.SetDataDirectory(originalDataDir))
-		require.NoError(t, config.SetGitSyncConfig(originalGitCfg))
-	}
+	return config.ResetForTesting
 }
 
 // setupTestDB creates a test database with migrations

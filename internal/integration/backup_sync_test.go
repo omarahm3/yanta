@@ -19,6 +19,7 @@ import (
 	"yanta/internal/logger"
 	"yanta/internal/paths"
 	"yanta/internal/project"
+	"yanta/internal/testenv"
 	"yanta/internal/vault"
 )
 
@@ -31,6 +32,7 @@ func TestBackupCreationOnSync(t *testing.T) {
 	tempHome := t.TempDir()
 	overrideHome(t, tempHome)
 
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(dataDir))
@@ -125,6 +127,7 @@ func TestBackupDisabledNoBackupCreated(t *testing.T) {
 	tempHome := t.TempDir()
 	overrideHome(t, tempHome)
 
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(dataDir))
@@ -203,6 +206,7 @@ func TestBackupRestoration(t *testing.T) {
 	tempHome := t.TempDir()
 	overrideHome(t, tempHome)
 
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(dataDir))
@@ -383,6 +387,7 @@ func TestBackupRetentionPolicy(t *testing.T) {
 	tempHome := t.TempDir()
 	overrideHome(t, tempHome)
 
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(dataDir))
@@ -506,6 +511,7 @@ func TestBackupPerformance(t *testing.T) {
 	tempHome := t.TempDir()
 	overrideHome(t, tempHome)
 
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(dataDir))
