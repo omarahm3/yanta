@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IndexDoc } from "../../bindings/yanta/internal/search/models";
-import { ExportIndex } from "../../bindings/yanta/internal/search/service";
+import { ExportDocument, ExportIndex } from "../../bindings/yanta/internal/search/service";
 import { useSearchIndexStore } from "./searchIndex.store";
 
 vi.mock("../../bindings/yanta/internal/search/service", () => ({
+	ExportDocument: vi.fn(),
 	ExportIndex: vi.fn(),
 }));
 
@@ -125,6 +126,27 @@ describe("searchIndex store", () => {
 
 	it("empty query returns nothing", () => {
 		expect(search("   ")).toEqual([]);
+	});
+
+	it("upserts and removes single documents without a full export", async () => {
+		vi.mocked(ExportIndex).mockClear();
+		const { upsertDocument, removeDocument } = useSearchIndexStore.getState();
+		const path = "projects/@work/systems.json";
+		const added = "projects/@work/new.json";
+
+		vi.mocked(ExportDocument).mockResolvedValueOnce(doc({ ...FIXTURES[0], body: "zebra" }));
+		await upsertDocument(path);
+		vi.mocked(ExportDocument).mockResolvedValueOnce(doc({ id: added, title: "Zebra crossing" }));
+		await upsertDocument(added);
+
+		expect(ExportIndex).not.toHaveBeenCalled();
+		expect(keys(search("zebra")).sort()).toEqual([added, path]);
+		expect(keys(search("booking"))).not.toContain(path);
+
+		removeDocument(path);
+		removeDocument(added);
+		expect(search("zebra")).toEqual([]);
+		expect(useSearchIndexStore.getState().docsById.has(path)).toBe(false);
 	});
 
 	it("does not drop a rebuild requested while a build is in progress", async () => {

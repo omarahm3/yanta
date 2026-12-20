@@ -3,13 +3,14 @@ package search
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
 	"yanta/internal/testutil"
 )
 
-func seedProject(t *testing.T, db *sql.DB, alias string) {
+func seedProject(t testing.TB, db *sql.DB, alias string) {
 	t.Helper()
 	_, err := db.ExecContext(context.Background(), `
 		INSERT INTO project (id, alias, name, start_date, end_date, created_at, updated_at)
@@ -21,7 +22,7 @@ func seedProject(t *testing.T, db *sql.DB, alias string) {
 	}
 }
 
-func seedDoc(t *testing.T, db *sql.DB, path, alias, title string, deleted bool) {
+func seedDoc(t testing.TB, db *sql.DB, path, alias, title string, deleted bool) {
 	t.Helper()
 	ctx := context.Background()
 	var err error
@@ -113,4 +114,18 @@ func TestService_ExportIndex(t *testing.T) {
 	if !strings.Contains(note.Tags, "meeting") {
 		t.Errorf("note Tags = %q, want to contain meeting", note.Tags)
 	}
+
+	t.Run("ExportDocument", func(t *testing.T) {
+		got, err := svc.ExportDocument(ctx, "projects/@work/systems.json")
+		if err != nil {
+			t.Fatalf("ExportDocument: %v", err)
+		}
+		if got != doc {
+			t.Errorf("ExportDocument = %+v, want %+v", got, doc)
+		}
+
+		if _, err := svc.ExportDocument(ctx, "projects/@work/old.json"); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("ExportDocument(deleted) error = %v, want sql.ErrNoRows", err)
+		}
+	})
 }
