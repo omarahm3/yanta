@@ -578,7 +578,7 @@ func (idx *Indexer) IndexAllJournals(ctx context.Context) error {
 		return fmt.Errorf("reading projects directory: %w", err)
 	}
 
-	var totalEntries int
+	var filesIndexed int
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "@") {
 			continue
@@ -607,34 +607,15 @@ func (idx *Indexer) IndexAllJournals(ctx context.Context) error {
 				continue
 			}
 
-			journalPath := filepath.Join(journalDir, journalFile.Name())
-			data, err := os.ReadFile(journalPath)
-			if err != nil {
-				logger.Warnf("failed to read journal file %s: %v", journalPath, err)
+			if err := idx.reindexJournalDate(ctx, projectAlias, date); err != nil {
+				logger.Warnf("failed to index journal %s/%s: %v", projectAlias, date, err)
 				continue
 			}
-
-			var file journal.JournalFile
-			if err := json.Unmarshal(data, &file); err != nil {
-				logger.Warnf("failed to parse journal file %s: %v", journalPath, err)
-				continue
-			}
-
-			for _, entry := range file.Entries {
-				if entry.Deleted {
-					continue
-				}
-
-				if err := idx.ftsStore.InsertJournalEntry(ctx, projectAlias, date, entry.ID, entry.Content, entry.Tags); err != nil {
-					logger.Warnf("failed to index journal entry %s/%s/%s: %v", projectAlias, date, entry.ID, err)
-					continue
-				}
-				totalEntries++
-			}
+			filesIndexed++
 		}
 	}
 
-	logger.WithField("totalEntries", totalEntries).Info("indexed journal entries")
+	logger.WithField("filesIndexed", filesIndexed).Info("indexed journal files")
 	return nil
 }
 
@@ -739,23 +720,9 @@ func (idx *Indexer) reindexJournalDate(ctx context.Context, projectAlias, date s
 	journalDir := filepath.Join(idx.vault.RootPath(), "projects", projectAlias, "journal")
 	journalFile := filepath.Join(journalDir, date+".json")
 
-	data, err := os.ReadFile(journalFile)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// File gone (deleted/renamed away): just clear its stale entries.
-			return idx.ftsStore.DeleteJournalEntriesByDate(ctx, projectAlias, date)
-		}
-		return fmt.Errorf("reading journal file: %w", err)
-	}
-
-	var file journal.JournalFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		logger.Warnf("failed to parse journal file %s: %v", journalFile, err)
-		return nil
-	}
-
-	// Clear + reinsert in a single transaction so a mid-way failure can't leave
-	// the journal FTS index for this date partially populated.
+	// Clear, read and reinsert in one transaction: a mid-way failure can't leave
+	// the date partially indexed, and the write lock taken by the delete makes a
+	// concurrent journal append's FTS write land after this commit.
 	tx, err := idx.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
@@ -764,6 +731,20 @@ func (idx *Indexer) reindexJournalDate(ctx context.Context, projectAlias, date s
 
 	if err := idx.ftsStore.DeleteJournalEntriesByDateTx(ctx, tx, projectAlias, date); err != nil {
 		return fmt.Errorf("clearing journal entries for %s/%s: %w", projectAlias, date, err)
+	}
+
+	data, err := os.ReadFile(journalFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return tx.Commit()
+		}
+		return fmt.Errorf("reading journal file: %w", err)
+	}
+
+	var file journal.JournalFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		logger.Warnf("failed to parse journal file %s: %v", journalFile, err)
+		return nil
 	}
 
 	for _, entry := range file.Entries {
