@@ -84,6 +84,7 @@ export const PluginsSection = React.forwardRef<HTMLDivElement, PluginsSectionPro
 									</div>
 								</div>
 								<Toggle
+									label="Community Plugins"
 									checked={communityPluginsEnabled}
 									onChange={(checked) => void onCommunityPluginsEnabledChange(checked)}
 								/>
@@ -153,6 +154,7 @@ export const PluginsSection = React.forwardRef<HTMLDivElement, PluginsSectionPro
 										<div className="flex items-center gap-3">
 											<div className="text-sm text-text">Enabled</div>
 											<Toggle
+												label={`Enable ${pluginName}`}
 												checked={plugin.enabled}
 												onChange={(checked) => void onToggleEnabled(pluginId, checked)}
 												disabled={!isOperational}
