@@ -54,22 +54,30 @@ func (m *mockProjectCache) GetByAlias(ctx context.Context, alias string) (*proje
 }
 
 func (m *mockIndexer) IndexDocument(ctx context.Context, docPath string) error {
-	m.indexedPaths = append(m.indexedPaths, docPath)
-
 	file, err := m.fm.ReadFile(docPath)
 	if err != nil {
 		return err
 	}
+	return m.IndexDocumentFile(ctx, docPath, file)
+}
+
+func (m *mockIndexer) IndexDocumentFile(ctx context.Context, docPath string, file *DocumentFile) error {
+	m.indexedPaths = append(m.indexedPaths, docPath)
+
+	created := file.Meta.Created.UTC().Format(TimestampLayout)
+	updated := file.Meta.Updated.UTC().Format(TimestampLayout)
 
 	existing, err := m.store.GetByPath(ctx, docPath)
 	if err != nil {
-		doc := New(docPath, file.Meta.Project, file.Meta.Title)
+		doc := New(docPath, file.Meta.Project, file.Meta.Title, WithTimestamps(created, updated, ""))
 		_, err = m.store.Create(ctx, doc)
 		return err
 	}
 
 	existing.Title = file.Meta.Title
 	existing.ProjectAlias = file.Meta.Project
+	existing.CreatedAt = created
+	existing.UpdatedAt = updated
 	_, err = m.store.Update(ctx, existing)
 	return err
 }
@@ -1386,4 +1394,78 @@ func TestService_ListByProject_RejectsNegativePagination(t *testing.T) {
 	assert.Error(t, err)
 	_, err = service.ListByProject(context.Background(), "@test", false, 10, -1)
 	assert.Error(t, err)
+}
+
+func TestService_ArchiveFlagPersistedInFile(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	rec := &recordingWatcher{hashes: map[string]string{}}
+	service.SetWatcher(rec)
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Archivable",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, service.SoftDelete(ctx, path))
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, file.Meta.Archived, "SoftDelete must persist archived:true in the file")
+	hash, err := service.GetDocumentHash(ctx, path)
+	require.NoError(t, err)
+	assert.Equal(t, hash, rec.hashes[path], "archive write must be reported to the watcher")
+
+	require.NoError(t, service.Restore(ctx, path))
+	file, err = service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.False(t, file.Meta.Archived, "Restore must clear the archived flag in the file")
+}
+
+func TestService_Save_PreservesArchivedFlag(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Archived Edit",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+	_, err = service.fm.SetArchived(path, true)
+	require.NoError(t, err)
+
+	_, err = service.Save(ctx, SaveRequest{
+		Path:         path,
+		ProjectAlias: "@test",
+		Title:        "Archived Edit 2",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, file.Meta.Archived, "a save must never drop the archived flag")
+}
+
+func TestService_SoftDeleteByProject_PersistsArchivedFlag(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "In Project",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, service.SoftDeleteByProject(ctx, "@test"))
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, file.Meta.Archived)
 }

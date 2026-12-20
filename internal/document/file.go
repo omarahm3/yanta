@@ -24,12 +24,13 @@ type DocumentFile struct {
 }
 
 type DocumentMeta struct {
-	Project string    `json:"project"`
-	Title   string    `json:"title"`
-	Tags    []string  `json:"tags"`
-	Aliases []string  `json:"aliases,omitempty"`
-	Created time.Time `json:"created" ts_type:"string"`
-	Updated time.Time `json:"updated" ts_type:"string"`
+	Project  string    `json:"project"`
+	Title    string    `json:"title"`
+	Tags     []string  `json:"tags"`
+	Aliases  []string  `json:"aliases,omitempty"`
+	Created  time.Time `json:"created" ts_type:"string"`
+	Updated  time.Time `json:"updated" ts_type:"string"`
+	Archived bool      `json:"archived,omitempty"`
 }
 
 type BlockNoteBlock struct {

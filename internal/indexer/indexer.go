@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -69,17 +70,22 @@ func New(
 	}
 }
 
-func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
+// ScanAndIndexProjects syncs project rows with the project directories in the
+// vault. Directories whose name is not a valid alias, or whose .project.json is
+// unreadable or names another alias, are synced content the app cannot trust:
+// they are logged and skipped, and returned as "projects/<dir>" paths.
+func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) ([]string, error) {
 	projectsPath := filepath.Join(idx.vault.RootPath(), "projects")
 
 	entries, err := os.ReadDir(projectsPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("reading projects directory: %w", err)
+		return nil, fmt.Errorf("reading projects directory: %w", err)
 	}
 
+	var skipped []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -91,25 +97,51 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 			continue
 		}
 
+		if err := project.ValidateAlias(projectAlias); err != nil {
+			logger.Warnf("skipping project directory %s: %v", projectAlias, err)
+			skipped = append(skipped, "projects/"+projectAlias)
+			continue
+		}
+
 		existing, err := idx.projectStore.GetByAlias(ctx, projectAlias)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("looking up project %s: %w", projectAlias, err)
+			return nil, fmt.Errorf("looking up project %s: %w", projectAlias, err)
 		}
+		var archivedRow *project.Project
 		if existing == nil {
 			archivedOnly := true
 			archived, err := idx.projectStore.Get(ctx, &project.GetFilters{Alias: &projectAlias, Archived: &archivedOnly})
 			if err != nil {
-				return fmt.Errorf("looking up archived project %s: %w", projectAlias, err)
+				return nil, fmt.Errorf("looking up archived project %s: %w", projectAlias, err)
 			}
 			if len(archived) > 0 {
-				continue
+				archivedRow = archived[0]
 			}
 		}
 
 		if idx.vault.ProjectMetadataExists(projectAlias) {
 			metadata, err := idx.vault.ReadProjectMetadata(projectAlias)
 			if err != nil {
-				return fmt.Errorf("reading metadata for %s: %w", projectAlias, err)
+				logger.Warnf("skipping project directory %s: %v", projectAlias, err)
+				skipped = append(skipped, "projects/"+projectAlias)
+				continue
+			}
+
+			if archivedRow != nil {
+				if metadata.Archived {
+					continue
+				}
+				if err := idx.projectStore.Restore(ctx, archivedRow.ID); err != nil {
+					return nil, fmt.Errorf("restoring project %s: %w", projectAlias, err)
+				}
+				existing = archivedRow
+			}
+
+			if existing != nil && metadata.Archived {
+				if err := idx.projectStore.SoftDelete(ctx, existing.ID); err != nil {
+					return nil, fmt.Errorf("archiving project %s: %w", projectAlias, err)
+				}
+				continue
 			}
 
 			if existing != nil {
@@ -119,14 +151,14 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 					existing.EndDate = metadata.EndDate
 					existing.UpdatedAt = time.Now().Format(time.RFC3339)
 					if _, err := idx.projectStore.Update(ctx, existing); err != nil {
-						return fmt.Errorf("updating project %s: %w", projectAlias, err)
+						return nil, fmt.Errorf("updating project %s: %w", projectAlias, err)
 					}
 				}
 			} else {
 				p := &project.Project{
 					ID:        uuid.New().String(),
 					Name:      metadata.Name,
-					Alias:     metadata.Alias,
+					Alias:     projectAlias,
 					StartDate: metadata.StartDate,
 					EndDate:   metadata.EndDate,
 					CreatedAt: metadata.CreatedAt,
@@ -134,11 +166,16 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 					DeletedAt: "",
 				}
 				if _, err := idx.projectStore.Create(ctx, p); err != nil {
-					return fmt.Errorf("creating project %s: %w", projectAlias, err)
+					return nil, fmt.Errorf("creating project %s: %w", projectAlias, err)
+				}
+				if metadata.Archived {
+					if err := idx.projectStore.SoftDelete(ctx, p.ID); err != nil {
+						return nil, fmt.Errorf("archiving project %s: %w", projectAlias, err)
+					}
 				}
 			}
 		} else {
-			if existing == nil {
+			if existing == nil && archivedRow == nil {
 				aliasWithoutAt := strings.TrimPrefix(projectAlias, "@")
 				name := strings.ReplaceAll(aliasWithoutAt, "-", " ")
 				name = strutil.ToTitle(name)
@@ -154,7 +191,7 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 					DeletedAt: "",
 				}
 				if _, err := idx.projectStore.Create(ctx, p); err != nil {
-					return fmt.Errorf("creating project %s: %w", projectAlias, err)
+					return nil, fmt.Errorf("creating project %s: %w", projectAlias, err)
 				}
 
 				metadata := &vault.ProjectMetadata{
@@ -166,13 +203,13 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 					UpdatedAt: p.UpdatedAt,
 				}
 				if err := idx.vault.WriteProjectMetadata(metadata); err != nil {
-					return fmt.Errorf("writing metadata for %s: %w", projectAlias, err)
+					return nil, fmt.Errorf("writing metadata for %s: %w", projectAlias, err)
 				}
 			}
 		}
 	}
 
-	return nil
+	return skipped, nil
 }
 
 // ScanAndIndexVault scans the vault directory and indexes all documents.
@@ -180,8 +217,13 @@ func (idx *Indexer) ScanAndIndexProjects(ctx context.Context) error {
 // so callers can surface a warning to the user. The scan never aborts on a
 // single corrupt file — all healthy files are indexed regardless.
 func (idx *Indexer) ScanAndIndexVault(ctx context.Context) ([]string, error) {
-	if err := idx.ScanAndIndexProjects(ctx); err != nil {
+	skippedProjects, err := idx.ScanAndIndexProjects(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("scanning projects: %w", err)
+	}
+	skippedDirs := make(map[string]bool, len(skippedProjects))
+	for _, p := range skippedProjects {
+		skippedDirs[path.Base(p)] = true
 	}
 
 	projectsPath := filepath.Join(idx.vault.RootPath(), "projects")
@@ -202,7 +244,7 @@ func (idx *Indexer) ScanAndIndexVault(ctx context.Context) ([]string, error) {
 
 		projectAlias := entry.Name()
 
-		if !strings.HasPrefix(projectAlias, "@") {
+		if !strings.HasPrefix(projectAlias, "@") || skippedDirs[projectAlias] {
 			continue
 		}
 
@@ -214,11 +256,7 @@ func (idx *Indexer) ScanAndIndexVault(ctx context.Context) ([]string, error) {
 		}
 
 		for _, docEntry := range docEntries {
-			if docEntry.IsDir() || !strings.HasSuffix(docEntry.Name(), ".json") {
-				continue
-			}
-
-			if docEntry.Name() == vault.ProjectMetadataFileName {
+			if docEntry.IsDir() || !document.IsDocumentFileName(docEntry.Name()) {
 				continue
 			}
 
@@ -235,16 +273,18 @@ func (idx *Indexer) ScanAndIndexVault(ctx context.Context) ([]string, error) {
 	total := len(docPaths)
 	idx.emitProgress(0, total, "Indexing documents...")
 
-	var corruptPaths []string
+	corruptPaths := skippedProjects
 	for i, docPath := range docPaths {
-		if err := idx.IndexDocument(ctx, docPath); err != nil {
-			if !errors.Is(err, document.ErrCorrupted) {
-				return nil, fmt.Errorf("indexing document %s: %w", docPath, err)
-			}
+		if !idx.unchangedSinceIndexed(ctx, docPath) {
+			if err := idx.IndexDocument(ctx, docPath); err != nil {
+				if !errors.Is(err, document.ErrCorrupted) {
+					return nil, fmt.Errorf("indexing document %s: %w", docPath, err)
+				}
 
-			logger.Warnf("skipping corrupt document %s: %v", docPath, err)
-			corruptPaths = append(corruptPaths, docPath)
-			continue
+				logger.Warnf("skipping corrupt document %s: %v", docPath, err)
+				corruptPaths = append(corruptPaths, docPath)
+				continue
+			}
 		}
 
 		if (i+1)%10 == 0 || i == total-1 {
@@ -262,6 +302,90 @@ func (idx *Indexer) ScanAndIndexVault(ctx context.Context) ([]string, error) {
 	}
 
 	return corruptPaths, nil
+}
+
+const archiveBackfillKey = "archive_backfill_pending"
+
+// BackfillArchiveFlags runs once after the upgrade that moved archive state into
+// the vault files: it writes archived:true into the file of every doc and
+// project the DB still holds as archived. It must run before the first vault
+// scan, which derives archive state from the files.
+func (idx *Indexer) BackfillArchiveFlags(ctx context.Context) error {
+	var pending string
+	err := idx.db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", archiveBackfillKey).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading backfill marker: %w", err)
+	}
+
+	docs, err := idx.docStore.Get(ctx, &document.GetFilters{IncludeDeleted: true})
+	if err != nil {
+		return fmt.Errorf("listing documents: %w", err)
+	}
+	writer := document.NewFileWriter(idx.vault)
+	for _, d := range docs {
+		if d.DeletedAt == "" {
+			continue
+		}
+		if _, err := writer.SetArchived(d.Path, true); err != nil {
+			if errors.Is(err, document.ErrNotFound) || errors.Is(err, document.ErrCorrupted) {
+				logger.Warnf("cannot persist archive flag for %s: %v", d.Path, err)
+				continue
+			}
+			return fmt.Errorf("archiving %s: %w", d.Path, err)
+		}
+	}
+
+	archivedOnly := true
+	projects, err := idx.projectStore.Get(ctx, &project.GetFilters{Archived: &archivedOnly})
+	if err != nil {
+		return fmt.Errorf("listing archived projects: %w", err)
+	}
+	for _, p := range projects {
+		if idx.vault.ProjectMetadataExists(p.Alias) {
+			if err := idx.vault.SetProjectArchived(p.Alias, true); err != nil {
+				return fmt.Errorf("archiving project %s: %w", p.Alias, err)
+			}
+			continue
+		}
+		if err := idx.vault.WriteProjectMetadata(&vault.ProjectMetadata{
+			Alias:     p.Alias,
+			Name:      p.Name,
+			StartDate: p.StartDate,
+			EndDate:   p.EndDate,
+			CreatedAt: p.CreatedAt,
+			UpdatedAt: p.UpdatedAt,
+			Archived:  true,
+		}); err != nil {
+			return fmt.Errorf("writing metadata for archived project %s: %w", p.Alias, err)
+		}
+	}
+
+	if _, err := idx.db.ExecContext(ctx, "DELETE FROM kv WHERE key = ?", archiveBackfillKey); err != nil {
+		return fmt.Errorf("clearing backfill marker: %w", err)
+	}
+	return nil
+}
+
+// unchangedSinceIndexed reports whether docPath's row already records the
+// file's current mtime and size. Any lookup failure reports false so the caller
+// indexes the file and surfaces the error there.
+func (idx *Indexer) unchangedSinceIndexed(ctx context.Context, docPath string) bool {
+	full, err := idx.vault.DocumentPath(docPath)
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(full)
+	if err != nil {
+		return false
+	}
+	row, err := idx.docStore.GetByPathIncludingDeleted(ctx, docPath)
+	if err != nil {
+		return false
+	}
+	return row.ModificationTime == st.ModTime().UnixNano() && row.Size == st.Size()
 }
 
 // pruneMissingDocuments stats each row's file instead of comparing against the
@@ -308,6 +432,15 @@ func (idx *Indexer) IndexDocument(ctx context.Context, docPath string) error {
 	if err != nil {
 		return fmt.Errorf("reading document file: %w", err)
 	}
+	return idx.IndexDocumentFile(ctx, docPath, docFile)
+}
+
+// IndexDocumentFile indexes docFile, which must be the parsed content currently
+// on disk at docPath.
+func (idx *Indexer) IndexDocumentFile(ctx context.Context, docPath string, docFile *document.DocumentFile) error {
+	if folder := path.Base(path.Dir(filepath.ToSlash(docPath))); docFile.Meta.Project != folder {
+		return fmt.Errorf("%w: meta.project %q does not match folder %q", document.ErrCorrupted, docFile.Meta.Project, folder)
+	}
 
 	fullPath, err := idx.vault.DocumentPath(docPath)
 	if err != nil {
@@ -345,20 +478,18 @@ func (idx *Indexer) IndexDocument(ctx context.Context, docPath string) error {
 		HasCode:          content.HasCode,
 		HasImages:        content.HasImages,
 		HasLinks:         content.HasLinks,
+		CreatedAt:        docFile.Meta.Created.UTC().Format(document.TimestampLayout),
+		UpdatedAt:        docFile.Meta.Updated.UTC().Format(document.TimestampLayout),
 	}
 
-	// Resolve existence against ALL rows, including soft-deleted ones. A
-	// soft-deleted (archived) document keeps its .json on disk, so a plain
-	// GetByPathTx (which hides deleted rows) would report "not found" and send us
-	// to CreateTx — an INSERT that conflicts on the still-present path PRIMARY KEY,
-	// failing the index and aborting a whole vault scan. Skip archived docs (they
-	// belong out of the active index until restored), update active ones, create
-	// genuinely new ones.
+	// Resolve existence against ALL rows, including soft-deleted ones: an
+	// archived document keeps its .json on disk, so its row must be updated, not
+	// re-inserted. The file's meta.archived is the archive state; the row follows.
 	existing, err := idx.docStore.GetByPathIncludingDeletedTx(ctx, tx, docPath)
+	archivedInDB := false
 	switch {
-	case err == nil && existing.DeletedAt != "":
-		return nil
 	case err == nil:
+		archivedInDB = existing.DeletedAt != ""
 		if _, err = idx.docStore.UpdateTx(ctx, tx, doc); err != nil {
 			return fmt.Errorf("updating doc table: %w", err)
 		}
@@ -370,13 +501,30 @@ func (idx *Indexer) IndexDocument(ctx context.Context, docPath string) error {
 		return fmt.Errorf("checking existing doc: %w", err)
 	}
 
-	headingsText := strings.Join(content.Headings, " ")
-	bodyText := strings.Join(content.Body, " ")
-	codeText := strings.Join(content.Code, " ")
+	switch {
+	case docFile.Meta.Archived && !archivedInDB:
+		if err := idx.docStore.SoftDeleteTx(ctx, tx, docPath); err != nil {
+			return fmt.Errorf("archiving doc: %w", err)
+		}
+	case !docFile.Meta.Archived && archivedInDB:
+		if err := idx.docStore.RestoreTx(ctx, tx, docPath); err != nil {
+			return fmt.Errorf("restoring doc: %w", err)
+		}
+	}
 
-	err = idx.ftsStore.UpdateDocumentTx(ctx, tx, docPath, content.Title, headingsText, bodyText, codeText)
-	if err != nil {
-		return fmt.Errorf("updating fts_doc: %w", err)
+	if docFile.Meta.Archived {
+		if err := idx.ftsStore.DeleteDocumentTx(ctx, tx, docPath); err != nil && !strings.Contains(err.Error(), "not found") {
+			return fmt.Errorf("removing archived doc from fts_doc: %w", err)
+		}
+	} else {
+		headingsText := strings.Join(content.Headings, " ")
+		bodyText := strings.Join(content.Body, " ")
+		codeText := strings.Join(content.Code, " ")
+
+		err = idx.ftsStore.UpdateDocumentTx(ctx, tx, docPath, content.Title, headingsText, bodyText, codeText)
+		if err != nil {
+			return fmt.Errorf("updating fts_doc: %w", err)
+		}
 	}
 
 	err = idx.tagStore.RemoveAllDocumentTagsTx(ctx, tx, docPath)
@@ -554,6 +702,12 @@ func (idx *Indexer) ClearIndex(ctx context.Context) error {
 		return fmt.Errorf("clearing fts_journal: %w", err)
 	}
 
+	// Doc rows survive so archive state is kept; zeroing the scan skip key makes
+	// the next ScanAndIndexVault re-index every file into the cleared FTS.
+	if _, err := tx.ExecContext(ctx, "UPDATE doc SET mtime_ns = 0"); err != nil {
+		return fmt.Errorf("resetting doc scan keys: %w", err)
+	}
+
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("committing transaction: %w", err)
 	}
@@ -656,6 +810,10 @@ func (idx *Indexer) ReindexPaths(ctx context.Context, changes []PathChange) ([]s
 				oldAlias, oldDate := parseJournalPath(change.OldPath)
 				addJournalDate(oldAlias, oldDate)
 			}
+			continue
+		}
+
+		if !document.IsDocumentFileName(path.Base(p)) {
 			continue
 		}
 

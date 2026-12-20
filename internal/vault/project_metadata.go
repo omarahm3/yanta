@@ -16,6 +16,20 @@ type ProjectMetadata struct {
 	EndDate   string `json:"end_date,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	Archived  bool   `json:"archived,omitempty"`
+}
+
+// SetProjectArchived persists the archive state in the project's metadata file.
+func (v *Vault) SetProjectArchived(alias string, archived bool) error {
+	metadata, err := v.ReadProjectMetadata(alias)
+	if err != nil {
+		return err
+	}
+	if metadata.Archived == archived {
+		return nil
+	}
+	metadata.Archived = archived
+	return v.WriteProjectMetadata(metadata)
 }
 
 func (v *Vault) WriteProjectMetadata(metadata *ProjectMetadata) error {
