@@ -23,14 +23,6 @@ import {
 	ToastViewport,
 } from "../toast-primitives";
 
-vi.mock("../../../shared/stores/dialog.store", () => ({
-	useDialog: () => ({
-		isDialogOpen: false,
-		openDialog: vi.fn(),
-		closeDialog: vi.fn(),
-	}),
-}));
-
 vi.mock("../../../project", () => ({
 	useProjectContext: () => ({
 		projects: [
