@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -450,15 +451,14 @@ func TestIndexer_ClearIndex(t *testing.T) {
 		t.Errorf("Expected 0 results after ClearIndex, got %d", len(paths))
 	}
 
-	// Verify all cleared from doc table
 	var count int
 	err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM doc").Scan(&count)
 	if err != nil {
 		t.Fatalf("Failed to count docs: %v", err)
 	}
 
-	if count != 0 {
-		t.Errorf("Expected 0 docs after ClearIndex, got %d", count)
+	if count != 3 {
+		t.Errorf("Expected doc rows to survive ClearIndex, got %d, want 3", count)
 	}
 }
 
@@ -1588,5 +1588,269 @@ func TestIndexer_CanvasAssetSurvivesCleanupOrphans(t *testing.T) {
 	// Verify the asset file still exists on disk
 	if _, err := os.Stat(assetPath); os.IsNotExist(err) {
 		t.Error("Asset file was deleted despite being linked")
+	}
+}
+
+func TestScanAndIndexVault_ArchivedProjectDirStillOnDisk(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	docStore := document.NewStore(db)
+	projectStore := project.NewStore(db)
+	ftsStore := search.NewStore(db)
+	tagStore := tag.NewStore(db)
+	linkStore := link.NewStore(db)
+	assetStore := asset.NewStore(db)
+
+	idx := New(db, v, docStore, projectStore, ftsStore, tagStore, linkStore, assetStore, git.NewMockSyncManager(), events.NewEventBus())
+	ctx := context.Background()
+
+	const archivedAlias = "@archived"
+	if err := v.WriteProjectMetadata(&vault.ProjectMetadata{
+		Alias:     archivedAlias,
+		Name:      "Archived",
+		CreatedAt: time.Now().Format(time.RFC3339),
+		UpdatedAt: time.Now().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("WriteProjectMetadata() failed: %v", err)
+	}
+	createTestDocument(t, v, archivedAlias, "Archived Note", []string{})
+	createTestDocument(t, v, "@test-project", "Activenote", []string{})
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("initial ScanAndIndexVault() failed: %v", err)
+	}
+
+	alias := archivedAlias
+	found, err := projectStore.Get(ctx, &project.GetFilters{Alias: &alias, IncludeDeleted: true})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("Get(%s) = %v, %v; want one project", archivedAlias, found, err)
+	}
+	if err := projectStore.SoftDelete(ctx, found[0].ID); err != nil {
+		t.Fatalf("SoftDelete() failed: %v", err)
+	}
+
+	assertScanSkipsArchived := func(t *testing.T) {
+		t.Helper()
+		if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+			t.Fatalf("ScanAndIndexVault() with archived project failed: %v", err)
+		}
+		paths, err := ftsStore.Search(ctx, "Activenote")
+		if err != nil {
+			t.Fatalf("Search() failed: %v", err)
+		}
+		if len(paths) != 1 {
+			t.Errorf("Search(Activenote) = %v, want 1 result", paths)
+		}
+		if _, err := projectStore.GetByAlias(ctx, archivedAlias); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("GetByAlias(%s) err = %v, want sql.ErrNoRows (still archived)", archivedAlias, err)
+		}
+		all, err := projectStore.Get(ctx, &project.GetFilters{Alias: &alias, IncludeDeleted: true})
+		if err != nil {
+			t.Fatalf("Get() failed: %v", err)
+		}
+		if len(all) != 1 {
+			t.Errorf("found %d rows for %s, want 1", len(all), archivedAlias)
+		}
+	}
+
+	t.Run("with metadata", assertScanSkipsArchived)
+
+	t.Run("without metadata", func(t *testing.T) {
+		if err := os.Remove(filepath.Join(v.ProjectPath(archivedAlias), vault.ProjectMetadataFileName)); err != nil {
+			t.Fatalf("removing metadata: %v", err)
+		}
+		assertScanSkipsArchived(t)
+		if v.ProjectMetadataExists(archivedAlias) {
+			t.Error("scan must not rewrite metadata for an archived project")
+		}
+	})
+}
+
+func TestIndexer_ReindexKeepsAssetLinksAndPrunesMissing(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	docStore := document.NewStore(db)
+	projectStore := project.NewStore(db)
+	ftsStore := search.NewStore(db)
+	tagStore := tag.NewStore(db)
+	linkStore := link.NewStore(db)
+	assetStore := asset.NewStore(db)
+	assetService := asset.NewService(asset.ServiceConfig{
+		DB:          db,
+		Store:       assetStore,
+		Vault:       v,
+		SyncManager: git.NewMockSyncManager(),
+	})
+
+	idx := New(db, v, docStore, projectStore, ftsStore, tagStore, linkStore, assetStore, git.NewMockSyncManager(), events.NewEventBus())
+	ctx := context.Background()
+
+	projectAlias := "@test-project"
+	testData := []byte("reindex image data")
+	testHash := asset.ComputeHash(testData)
+	assetsDir := v.AssetsPath(projectAlias)
+	if err := os.MkdirAll(assetsDir, 0755); err != nil {
+		t.Fatalf("creating assets dir: %v", err)
+	}
+	assetPath := filepath.Join(assetsDir, testHash+".png")
+	if err := os.WriteFile(assetPath, testData, 0644); err != nil {
+		t.Fatalf("writing asset: %v", err)
+	}
+	if _, err := assetStore.Upsert(ctx, &asset.Asset{
+		Hash:      testHash,
+		Ext:       ".png",
+		Bytes:     int64(len(testData)),
+		MIME:      "image/png",
+		CreatedAt: time.Now().Add(-48 * time.Hour),
+	}); err != nil {
+		t.Fatalf("Upsert() failed: %v", err)
+	}
+
+	canvasPath := "projects/@test-project/doc-canvas-reindex.json"
+	if err := document.NewFileWriter(v).WriteFile(canvasPath, &document.DocumentFile{
+		Meta: document.DocumentMeta{
+			Project: projectAlias,
+			Title:   "Canvas Reindex",
+			Created: time.Now().Add(-time.Hour),
+			Updated: time.Now(),
+		},
+		Kind:   document.DocumentKindCanvas,
+		Scene:  json.RawMessage(`{"elements":[],"appState":{}}`),
+		Assets: map[string]string{"file1": fmt.Sprintf("/assets/%s/%s.png", projectAlias, testHash)},
+	}); err != nil {
+		t.Fatalf("WriteFile() failed: %v", err)
+	}
+	secondPath := createTestDocument(t, v, projectAlias, "Second Doc", []string{})
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("initial ScanAndIndexVault() failed: %v", err)
+	}
+
+	assertLinked := func(stage string) {
+		t.Helper()
+		linked, err := assetStore.GetDocumentAssets(ctx, canvasPath)
+		if err != nil {
+			t.Fatalf("%s: GetDocumentAssets() failed: %v", stage, err)
+		}
+		if len(linked) != 1 {
+			t.Fatalf("%s: got %d linked assets, want 1", stage, len(linked))
+		}
+	}
+
+	if err := idx.ClearIndex(ctx); err != nil {
+		t.Fatalf("ClearIndex() failed: %v", err)
+	}
+	assertLinked("after ClearIndex")
+
+	secondFull, err := v.DocumentPath(secondPath)
+	if err != nil {
+		t.Fatalf("DocumentPath() failed: %v", err)
+	}
+	if err := os.Remove(secondFull); err != nil {
+		t.Fatalf("removing second doc: %v", err)
+	}
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("ScanAndIndexVault() failed: %v", err)
+	}
+	assertLinked("after scan")
+
+	deleted, err := assetService.CleanupOrphans(ctx, projectAlias)
+	if err != nil {
+		t.Fatalf("CleanupOrphans() failed: %v", err)
+	}
+	if deleted != 0 {
+		t.Errorf("CleanupOrphans() deleted %d, want 0", deleted)
+	}
+	if _, err := os.Stat(assetPath); err != nil {
+		t.Errorf("asset file missing after reindex + cleanup: %v", err)
+	}
+
+	if _, err := docStore.GetByPathIncludingDeleted(ctx, secondPath); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetByPathIncludingDeleted(%s) err = %v, want sql.ErrNoRows (pruned)", secondPath, err)
+	}
+}
+
+func writeImageBlockDocument(t *testing.T, v *vault.Vault, relPath, projectAlias, assetURL string) {
+	t.Helper()
+	docFile := document.NewDocumentFile(projectAlias, "Image Doc", nil)
+	docFile.Blocks = []document.BlockNoteBlock{
+		{ID: "img-1", Type: "image", Props: map[string]any{"url": assetURL}},
+	}
+	if err := document.NewFileWriter(v).WriteFile(relPath, docFile); err != nil {
+		t.Fatalf("WriteFile() failed: %v", err)
+	}
+}
+
+func TestIndexer_RebuildsMissingAssetRowFromFile(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	assetStore := asset.NewStore(db)
+	idx := New(db, v, document.NewStore(db), project.NewStore(db), search.NewStore(db), tag.NewStore(db), link.NewStore(db), assetStore, git.NewMockSyncManager(), events.NewEventBus())
+	ctx := context.Background()
+
+	projectAlias := "@test-project"
+	data := []byte("vault-only image data")
+	hash := asset.ComputeHash(data)
+	if err := os.MkdirAll(v.AssetsPath(projectAlias), 0755); err != nil {
+		t.Fatalf("creating assets dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(v.AssetsPath(projectAlias), hash+".png"), data, 0644); err != nil {
+		t.Fatalf("writing asset: %v", err)
+	}
+
+	docPath := "projects/@test-project/doc-image-rebuild.json"
+	writeImageBlockDocument(t, v, docPath, projectAlias, fmt.Sprintf("/assets/%s/%s.png", projectAlias, hash))
+
+	if _, err := idx.ScanAndIndexVault(ctx); err != nil {
+		t.Fatalf("ScanAndIndexVault() failed: %v", err)
+	}
+
+	got, err := assetStore.GetByHash(ctx, hash)
+	if err != nil {
+		t.Fatalf("GetByHash() failed: %v", err)
+	}
+	if got.Ext != ".png" || got.Bytes != int64(len(data)) {
+		t.Errorf("rebuilt asset = ext %q bytes %d, want .png %d", got.Ext, got.Bytes, len(data))
+	}
+	linked, err := assetStore.GetDocumentAssets(ctx, docPath)
+	if err != nil {
+		t.Fatalf("GetDocumentAssets() failed: %v", err)
+	}
+	if len(linked) != 1 {
+		t.Errorf("got %d linked assets, want 1", len(linked))
+	}
+}
+
+func TestIndexer_DocumentImageBlockLinksAsset(t *testing.T) {
+	db, v := setupTestEnv(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	assetStore := asset.NewStore(db)
+	idx := New(db, v, document.NewStore(db), project.NewStore(db), search.NewStore(db), tag.NewStore(db), link.NewStore(db), assetStore, git.NewMockSyncManager(), events.NewEventBus())
+	ctx := context.Background()
+
+	data := []byte("uploaded image data")
+	hash := asset.ComputeHash(data)
+	if _, err := assetStore.Upsert(ctx, &asset.Asset{Hash: hash, Ext: ".png", Bytes: int64(len(data)), MIME: "image/png", CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("Upsert() failed: %v", err)
+	}
+
+	docPath := "projects/@test-project/doc-image-link.json"
+	writeImageBlockDocument(t, v, docPath, "@test-project", fmt.Sprintf("/assets/@test-project/%s.png", hash))
+
+	if err := idx.IndexDocument(ctx, docPath); err != nil {
+		t.Fatalf("IndexDocument() failed: %v", err)
+	}
+
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM doc_asset WHERE path = ? AND hash = ?", docPath, hash).Scan(&count); err != nil {
+		t.Fatalf("counting doc_asset: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("doc_asset rows = %d, want 1", count)
 	}
 }
