@@ -155,9 +155,7 @@ describe("DocumentContext load failure", () => {
 
 	it("clears the previous project's documents and exposes the error", async () => {
 		const docA = [{ id: "a", title: "Doc A", path: "/a", createdAt: "", updatedAt: "" }];
-		listByProject
-			.mockReturnValueOnce(Promise.resolve(docA))
-			.mockReturnValueOnce(Promise.reject(new Error("list failed")));
+		listByProject.mockResolvedValueOnce(docA).mockRejectedValueOnce(new Error("list failed"));
 
 		const { result } = renderHook(() => useDocumentContext(), { wrapper });
 
