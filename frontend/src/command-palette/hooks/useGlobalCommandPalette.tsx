@@ -1,5 +1,5 @@
 import { FileText } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocumentContext } from "../../document";
 import { usePaneLayout } from "../../pane";
 import { useProjectContext } from "../../project";
@@ -52,6 +52,7 @@ export interface UseGlobalCommandPaletteReturn {
 	handleCommandSelect: (command: CommandOption) => void;
 	sortedCommands: CommandOption[];
 	recentCommands: CommandOption[];
+	onSearchChange: (value: string) => void;
 }
 
 export function useGlobalCommandPalette(
@@ -134,11 +135,17 @@ export function useGlobalCommandPalette(
 		[recordCommandUsage],
 	);
 
-	// Inline recent documents + all vault document titles as CommandOption items (quick-switcher)
-	const indexDocs = useSearchIndexStore((s) => s.docsById);
+	const [query, setQuery] = useState("");
+	useEffect(() => {
+		if (!isOpen) setQuery("");
+	}, [isOpen]);
+
+	// Quick-switcher: recent documents, plus capped index hits for the current query.
+	const searchDocs = useSearchIndexStore((s) => s.search);
+	const index = useSearchIndexStore((s) => s.index);
 	const documentCommands: CommandOption[] = useMemo(() => {
-		// Start with recent documents
-		const recentMap = new Map(recentDocuments.map((doc) => [doc.path, doc]));
+		if (!isOpen) return [];
+		const recentPaths = new Set(recentDocuments.map((doc) => doc.path));
 		const commands: CommandOption[] = [];
 
 		// Switch the active project to the document's project before navigating, so
@@ -169,27 +176,38 @@ export function useGlobalCommandPalette(
 			});
 		}
 
-		// Add all other documents from the index (not already in recent)
-		for (const [path, doc] of indexDocs) {
-			if (recentMap.has(path)) continue;
-			if (doc.type === "note") continue; // Skip journal notes for now
+		const trimmed = query.trim();
+		if (!trimmed || !index) return commands;
+		for (const hit of searchDocs(trimmed)) {
+			if (hit.type === "note" || recentPaths.has(hit.path)) continue;
 			commands.push({
-				id: `doc-${path}`,
+				id: `doc-${hit.path}`,
 				icon: <FileText className="size-4" />,
-				text: doc.title || "Untitled",
-				hint: doc.projectAlias,
+				text: hit.title || "Untitled",
+				hint: hit.projectAlias,
 				group: "Documents" as const,
-				keywords: [doc.title || "Untitled", path],
+				keywords: [hit.title || "Untitled", hit.path],
+				forceMount: true,
 				action: () => {
-					switchProjectByAlias(doc.projectAlias);
-					navigate("document", { documentPath: path });
+					switchProjectByAlias(hit.projectAlias);
+					navigate("document", { documentPath: hit.path });
 					handleClose();
 				},
 			});
 		}
 
 		return commands;
-	}, [recentDocuments, indexDocs, navigate, handleClose, projects, setCurrentProject]);
+	}, [
+		isOpen,
+		query,
+		index,
+		searchDocs,
+		recentDocuments,
+		navigate,
+		handleClose,
+		projects,
+		setCurrentProject,
+	]);
 
 	// Registry: stable reference so domain registration runs only when context changes
 	const registry = useMemo(() => {
@@ -299,5 +317,6 @@ export function useGlobalCommandPalette(
 		handleCommandSelect,
 		sortedCommands,
 		recentCommands,
+		onSearchChange: setQuery,
 	};
 }

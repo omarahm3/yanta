@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CalendarIcon, FileIcon, FolderIcon, SettingsIcon } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
@@ -46,6 +46,57 @@ const mockCommands: CommandOption[] = [
 ];
 
 describe("CommandPalette", () => {
+	it("shows forceMount search hits that cmdk's own filter would hide", async () => {
+		const commands: CommandOption[] = [
+			{
+				id: "nav-settings",
+				icon: <FileIcon />,
+				text: "Go to Settings",
+				group: "Navigation",
+				action: vi.fn(),
+			},
+			{
+				id: "doc-a",
+				icon: <FileIcon />,
+				text: "Meeting notes",
+				group: "Documents",
+				forceMount: true,
+				action: vi.fn(),
+			},
+		];
+		render(
+			<CommandPalette isOpen={true} onClose={vi.fn()} onCommandSelect={vi.fn()} commands={commands} />,
+		);
+
+		await userEvent.type(
+			screen.getByPlaceholderText("Type a command or search documents..."),
+			"zzbody",
+		);
+
+		expect(screen.getByText("Meeting notes")).toBeVisible();
+		expect(screen.queryByText("No commands found")).not.toBeInTheDocument();
+	});
+
+	it("types unmodified characters into the search instead of running commands", async () => {
+		const showHelp = vi.fn();
+		const newDocument = vi.fn();
+		const commands: CommandOption[] = [
+			{ id: "show-help", icon: <FileIcon />, text: "Show Help", action: showHelp },
+			{ id: "new-document", icon: <FileIcon />, text: "New Document", action: newDocument },
+		];
+		render(
+			<CommandPalette isOpen={true} onClose={vi.fn()} onCommandSelect={vi.fn()} commands={commands} />,
+		);
+		const input = screen.getByPlaceholderText("Type a command or search documents...");
+
+		await userEvent.type(input, "what?");
+		expect(input).toHaveValue("what?");
+		expect(showHelp).not.toHaveBeenCalled();
+
+		fireEvent.keyDown(input, { key: "n", ctrlKey: true });
+		expect(newDocument).toHaveBeenCalledTimes(1);
+	});
+
 	it("renders nothing when closed", () => {
 		render(
 			<CommandPalette

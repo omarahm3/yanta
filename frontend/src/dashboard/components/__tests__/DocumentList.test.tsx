@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { isHotkeyEligibleForTarget } from "../../../hotkeys/utils/hotkeyMatcher";
 import type { Document } from "../../../shared/types/Document";
 import { DocumentList } from "../DocumentList";
 
@@ -107,7 +108,7 @@ describe("DocumentList", () => {
 			<DocumentList
 				documents={[]}
 				onDocumentClick={vi.fn()}
-				currentProjectAlias="alpha"
+				currentProjectAlias="@alpha"
 				onCreateDocument={onCreateDocument}
 			/>,
 		);
@@ -118,34 +119,33 @@ describe("DocumentList", () => {
 		expect(onCreateDocument).toHaveBeenCalledTimes(1);
 	});
 
-	it("document content area exposes role=button and activates on Enter", () => {
-		const onDocumentClick = vi.fn();
-		const onHighlightDocument = vi.fn();
+	it("keeps focus on the roving listitem so dashboard hotkeys stay eligible", () => {
+		const onOpenInSplit = vi.fn();
 		const document = buildDocument({ path: "doc-1", title: "Doc 1" });
 
 		render(
 			<DocumentList
 				documents={[document]}
-				onDocumentClick={onDocumentClick}
+				onDocumentClick={vi.fn()}
 				highlightedIndex={0}
-				onHighlightDocument={onHighlightDocument}
+				onHighlightDocument={vi.fn()}
+				onOpenInSplit={onOpenInSplit}
 			/>,
 		);
 
-		const contentAreas = screen.getAllByRole("button");
-		const contentArea = contentAreas.find((el) => el.querySelector("h3")) as HTMLElement;
-		expect(contentArea).toBeTruthy();
-		expect(contentArea).toHaveAttribute("tabIndex", "0");
+		const buttons = screen.getAllByRole("button");
+		expect(buttons).toHaveLength(1);
+		expect(buttons[0]).toHaveAccessibleName("Select Doc 1");
 
-		fireEvent.keyDown(contentArea, { key: "Enter" });
-		expect(onHighlightDocument).toHaveBeenCalledWith(0);
-		expect(onDocumentClick).toHaveBeenCalledWith("doc-1");
+		const listitem = screen.getByRole("listitem");
+		expect(listitem).toHaveAttribute("tabIndex", "0");
+		for (const key of [" ", "j"]) {
+			expect(isHotkeyEligibleForTarget(new KeyboardEvent("keydown", { key }), listitem, false)).toBe(
+				true,
+			);
+		}
 
-		// Space should activate the row the same way as Enter.
-		onHighlightDocument.mockClear();
-		onDocumentClick.mockClear();
-		fireEvent.keyDown(contentArea, { key: " " });
-		expect(onHighlightDocument).toHaveBeenCalledWith(0);
-		expect(onDocumentClick).toHaveBeenCalledWith("doc-1");
+		fireEvent.keyDown(listitem, { key: "Enter", ctrlKey: true });
+		expect(onOpenInSplit).toHaveBeenCalledWith("doc-1");
 	});
 });

@@ -83,21 +83,18 @@ export const useProjectStore = create<ProjectState>()(
 
 				set((s) => {
 					const prev = s.currentProject;
+					const fresh = prev ? activeProjects.find((p) => p.id === prev.id) : undefined;
 					const lastAlias = readLastProjectAlias();
 					let nextCurrent: Project | undefined = prev;
 					if (!prev && activeProjects.length > 0) {
 						const restored = lastAlias ? activeProjects.find((p) => p.alias === lastAlias) : undefined;
 						nextCurrent = restored ?? activeProjects[0];
-					} else if (prev && activeProjects.find((p) => p.id === prev.id)) {
-						nextCurrent = prev;
-					} else if (
-						prev &&
-						!activeProjects.find((p) => p.id === prev.id) &&
-						activeProjects.length > 0
-					) {
+					} else if (fresh) {
+						nextCurrent = fresh;
+					} else if (prev && activeProjects.length > 0) {
 						const restored = lastAlias ? activeProjects.find((p) => p.alias === lastAlias) : undefined;
 						nextCurrent = restored ?? activeProjects[0];
-					} else if (prev && !activeProjects.find((p) => p.id === prev.id)) {
+					} else if (prev) {
 						// prev was archived/deleted and no active projects remain; don't
 						// keep pointing at a stale project.
 						nextCurrent = undefined;
@@ -109,6 +106,9 @@ export const useProjectStore = create<ProjectState>()(
 						projects: activeProjects,
 						archivedProjects: archived,
 						currentProject: nextCurrent,
+						previousProject: s.previousProject
+							? activeProjects.find((p) => p.id === s.previousProject?.id)
+							: undefined,
 						isLoading: false,
 						loadError: null,
 					};

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useSearchIndexStore } from "../search-index/searchIndex.store";
 import { listRecentDocuments } from "../shared/services/DocumentService";
 import type { FinderItem } from "./types";
@@ -42,6 +42,7 @@ export function useDocumentSearch(): UseDocumentSearchReturn {
 
 	const trimmed = query.trim();
 	const hasQuery = trimmed.length > 0;
+	const deferredQuery = useDeferredValue(trimmed);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -76,9 +77,9 @@ export function useDocumentSearch(): UseDocumentSearchReturn {
 	// Synchronous in-memory search. `status` is a dependency so results fill in
 	// automatically once the index finishes (re)building — no keystroke needed.
 	const results = useMemo<FinderItem[]>(() => {
-		if (!hasQuery) return [];
-		return search(trimmed);
-	}, [trimmed, hasQuery, search, status]);
+		if (!deferredQuery) return [];
+		return search(deferredQuery);
+	}, [deferredQuery, search, status]);
 
 	const items = hasQuery ? results : recentItems;
 	const isError = status === "error";

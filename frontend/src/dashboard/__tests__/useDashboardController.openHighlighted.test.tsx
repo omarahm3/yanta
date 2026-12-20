@@ -1,5 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DocumentServiceWrapper } from "../../shared/services/DocumentService";
+import { useSidebarStateStore } from "../../shared/stores/sidebarState.store";
 import { useDashboardController } from "../hooks/useDashboardController";
 
 // Backend order deliberately differs from the default sort (updated desc), so
@@ -86,6 +88,7 @@ vi.mock("@/config/usePreferencesOverrides", () => ({
 				restore: { key: "mod+U", description: "" },
 				exportMd: { key: "mod+E", description: "" },
 				exportPdf: { key: "mod+shift+E", description: "" },
+				togglePin: { key: "mod+shift+P", description: "" },
 			},
 		},
 	}),
@@ -134,5 +137,54 @@ describe("useDashboardController open-highlighted with sort", () => {
 		expect(onNavigate).toHaveBeenCalledWith("document", {
 			documentPath: "projects/personal/season.json",
 		});
+	});
+
+	it("ignores a second new-document request while the first save is in flight", async () => {
+		let resolveSave: (path: string) => void = () => {};
+		vi.mocked(DocumentServiceWrapper.save).mockImplementation(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveSave = resolve;
+				}),
+		);
+		const { result } = renderHook(() => useDashboardController({ onNavigate: vi.fn() }));
+
+		let first: Promise<void> = Promise.resolve();
+		act(() => {
+			first = result.current.handleNewDocument();
+			void result.current.handleNewDocument();
+		});
+		expect(DocumentServiceWrapper.save).toHaveBeenCalledTimes(1);
+
+		await act(async () => {
+			resolveSave("projects/personal/new.json");
+			await first;
+		});
+		act(() => {
+			void result.current.handleNewDocument();
+		});
+		expect(DocumentServiceWrapper.save).toHaveBeenCalledTimes(2);
+	});
+
+	it("toggles the sidebar pin for the highlighted document on mod+shift+P", () => {
+		useSidebarStateStore.setState({ pinnedDocuments: [] });
+		const { result, rerender } = renderHook(() => useDashboardController({ onNavigate: vi.fn() }));
+		mockSelectedIndex = 1;
+		rerender();
+
+		const pressTogglePin = () =>
+			act(() => {
+				const hotkey = result.current.hotkeys.find((h) => h.key === "mod+shift+P");
+				if (!hotkey) throw new Error("togglePin hotkey not registered");
+				hotkey.handler(new KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true }));
+			});
+
+		pressTogglePin();
+		expect(useSidebarStateStore.getState().pinnedDocuments).toEqual([
+			expect.objectContaining({ path: "projects/personal/season.json" }),
+		]);
+
+		pressTogglePin();
+		expect(useSidebarStateStore.getState().pinnedDocuments).toEqual([]);
 	});
 });

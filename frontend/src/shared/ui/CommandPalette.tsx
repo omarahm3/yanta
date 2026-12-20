@@ -24,6 +24,8 @@ export interface CommandOption {
 	keepOpen?: boolean;
 	/** When true, displays a subtle "Recent" indicator for this command */
 	isRecent?: boolean;
+	/** When true, cmdk always renders the item; used for search hits it would otherwise filter out */
+	forceMount?: boolean;
 }
 
 export interface SubPaletteItem {
@@ -88,6 +90,7 @@ const CommandPaletteItem: React.FC<CommandPaletteItemProps> = React.memo(
 			<CommandItem
 				value={[command.text, ...(command.keywords || []), command.shortcut].filter(Boolean).join(" ")}
 				keywords={command.hint ? [command.hint] : undefined}
+				forceMount={Boolean(command.forceMount)}
 				onSelect={handleSelect}
 			>
 				{command.icon ? (
@@ -151,6 +154,7 @@ export interface CommandPaletteProps {
 	onSubPaletteBack?: () => void;
 	/** Commands to show in a "Recently used" section on empty query. */
 	recentCommands?: CommandOption[];
+	onSearchChange?: (value: string) => void;
 }
 
 const FOOTER_HINTS = [
@@ -168,6 +172,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 	subPaletteTitle,
 	onSubPaletteBack,
 	recentCommands,
+	onSearchChange,
 }) => {
 	const isSubPaletteMode = !!subPaletteItems;
 	const [search, setSearch] = React.useState("");
@@ -217,15 +222,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 				return;
 			}
 			const mod = e.ctrlKey || e.metaKey;
-			if (mod && e.key === "n") {
-				e.preventDefault();
-				e.stopPropagation();
-				const el = e.currentTarget as HTMLElement;
-				el.dispatchEvent(
-					new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-				);
-				return;
-			}
 			if (mod && e.key === "p") {
 				e.preventDefault();
 				e.stopPropagation();
@@ -249,6 +245,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 	);
 
 	const groupedCommands = useMemo(() => groupCommands(commands), [commands]);
+	// cmdk does not count forceMount items, so its empty state would show beside them.
+	const hasForcedItems = useMemo(() => commands.some((command) => command.forceMount), [commands]);
 
 	const footerHints = useMemo(
 		() => (
@@ -282,7 +280,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 				)}
 				<CommandInput
 					placeholder={isSubPaletteMode ? `Search ${subPaletteTitle?.toLowerCase()}...` : placeholder}
-					onValueChange={setSearch}
+					onValueChange={(value) => {
+						setSearch(value);
+						onSearchChange?.(value);
+					}}
 				/>
 				<CommandList>
 					{isSubPaletteMode ? (
@@ -296,12 +297,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 						</>
 					) : (
 						<>
-							<CommandEmpty>
-								<div className="flex flex-col items-center gap-1">
-									<span>No commands found</span>
-									<span className="text-xs text-text-dim">Try a different search term</span>
-								</div>
-							</CommandEmpty>
+							{!hasForcedItems && (
+								<CommandEmpty>
+									<div className="flex flex-col items-center gap-1">
+										<span>No commands found</span>
+										<span className="text-xs text-text-dim">Try a different search term</span>
+									</div>
+								</CommandEmpty>
+							)}
 							{showRecent && (
 								<CommandGroup heading="Recently used">
 									{recentCommands.map((command) => (
@@ -314,7 +317,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 								</CommandGroup>
 							)}
 							{Array.from(groupedCommands.entries()).map(([groupName, groupCmds]) => (
-								<CommandGroup key={groupName} heading={groupName}>
+								<CommandGroup
+									key={groupName}
+									heading={groupName}
+									forceMount={groupCmds.some((command) => command.forceMount)}
+								>
 									{groupCmds.map((command) => (
 										<CommandPaletteItem key={command.id} command={command} onSelect={handleSelect} />
 									))}

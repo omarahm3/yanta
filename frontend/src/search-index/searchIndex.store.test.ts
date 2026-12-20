@@ -76,6 +76,11 @@ describe("searchIndex store", () => {
 		await useSearchIndexStore.getState().build();
 	});
 
+	it("does not prefix-expand single-character terms", () => {
+		expect(keys(search("b"))).toEqual([]);
+		expect(keys(search("bo"))).toContain("projects/@work/buy.json");
+	});
+
 	it("builds the index from the backend export", () => {
 		expect(useSearchIndexStore.getState().status).toBe("ready");
 	});

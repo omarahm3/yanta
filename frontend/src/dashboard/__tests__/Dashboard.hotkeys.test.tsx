@@ -24,6 +24,7 @@ function createDashboardShortcuts() {
 		restore: { key: "mod+U", description: "Restore archived documents" },
 		exportMd: { key: "mod+E", description: "Export selected documents to markdown" },
 		exportPdf: { key: "mod+shift+E", description: "Export selected documents to PDF" },
+		togglePin: { key: "mod+shift+P", description: "Pin/unpin highlighted document in sidebar" },
 	};
 }
 
@@ -41,6 +42,7 @@ function createHookOptions() {
 		handleRestoreSelectedDocuments: vi.fn().mockResolvedValue(undefined),
 		handleExportSelectedMarkdown: vi.fn().mockResolvedValue(undefined),
 		handleExportSelectedPDF: vi.fn().mockResolvedValue(undefined),
+		handleTogglePinHighlighted: vi.fn(),
 	};
 }
 
@@ -64,7 +66,7 @@ describe("useDashboardHotkeysConfig", () => {
 		const options = createHookOptions();
 		const { result } = renderHook(() => useDashboardHotkeysConfig(options));
 
-		expect(result.current).toHaveLength(14);
+		expect(result.current).toHaveLength(15);
 		expect(result.current.every((hotkey) => hotkey.allowInInput === false)).toBe(true);
 		expect(result.current.map((hotkey) => hotkey.key)).toEqual(
 			expect.arrayContaining([
@@ -82,6 +84,7 @@ describe("useDashboardHotkeysConfig", () => {
 				"mod+U",
 				"mod+E",
 				"mod+shift+E",
+				"mod+shift+P",
 			]),
 		);
 	});
