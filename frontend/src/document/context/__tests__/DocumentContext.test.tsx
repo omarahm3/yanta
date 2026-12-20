@@ -3,12 +3,15 @@ import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DocumentProvider, useDocumentContext } from "../DocumentContext";
 
-const listByProject = vi.fn(() => Promise.resolve([]));
+const listByProject = vi.fn(
+	(_alias: string, _includeArchived?: boolean, _limit?: number): Promise<unknown[]> =>
+		Promise.resolve([]),
+);
 
 vi.mock("../../../shared/services/DocumentService", () => ({
 	DocumentServiceWrapper: {
-		listByProject: (alias: string, includeArchived?: boolean) =>
-			listByProject(alias, includeArchived),
+		listByProject: (alias: string, includeArchived?: boolean, limit?: number) =>
+			listByProject(alias, includeArchived, limit),
 	},
 }));
 
@@ -28,14 +31,14 @@ describe("DocumentContext refresh", () => {
 		await act(async () => {
 			await result.current.loadDocuments("proj", true);
 		});
-		expect(listByProject).toHaveBeenLastCalledWith("proj", true);
+		expect(listByProject).toHaveBeenLastCalledWith("proj", true, 0);
 
 		// An event-driven refresh must keep includeArchived=true, not drop to active-only.
 		listByProject.mockClear();
 		await act(async () => {
 			await result.current.refreshDocuments();
 		});
-		await waitFor(() => expect(listByProject).toHaveBeenCalledWith("proj", true));
+		await waitFor(() => expect(listByProject).toHaveBeenCalledWith("proj", true, 0));
 	});
 
 	it("refreshDocuments uses active-only after leaving the archived view", async () => {
@@ -52,7 +55,7 @@ describe("DocumentContext refresh", () => {
 		await act(async () => {
 			await result.current.refreshDocuments();
 		});
-		await waitFor(() => expect(listByProject).toHaveBeenCalledWith("proj", false));
+		await waitFor(() => expect(listByProject).toHaveBeenCalledWith("proj", false, 0));
 	});
 });
 
@@ -99,5 +102,74 @@ describe("DocumentContext race guard (MRG-378)", () => {
 		});
 		// A's response must be discarded — B's docs should still be shown.
 		expect(result.current.documents).toEqual(docB);
+	});
+});
+
+describe("DocumentContext full list and quiet refresh", () => {
+	beforeEach(() => {
+		listByProject.mockReset();
+		listByProject.mockImplementation(() => Promise.resolve([]));
+	});
+
+	it("loadDocuments requests the full list (limit 0)", async () => {
+		const { result } = renderHook(() => useDocumentContext(), { wrapper });
+
+		await act(async () => {
+			await result.current.loadDocuments("proj", false);
+		});
+
+		expect(listByProject).toHaveBeenLastCalledWith("proj", false, 0);
+	});
+
+	it("refreshDocuments does not flip isLoading", async () => {
+		const { result } = renderHook(() => useDocumentContext(), { wrapper });
+		await act(async () => {
+			await result.current.loadDocuments("proj", false);
+		});
+
+		let resolveRefresh: (docs: unknown[]) => void = () => {};
+		listByProject.mockReturnValueOnce(
+			new Promise<unknown[]>((r) => {
+				resolveRefresh = r;
+			}),
+		);
+
+		let refreshPromise: Promise<void> = Promise.resolve();
+		act(() => {
+			refreshPromise = result.current.refreshDocuments();
+		});
+		expect(result.current.isLoading).toBe(false);
+
+		await act(async () => {
+			resolveRefresh([]);
+			await refreshPromise;
+		});
+		expect(result.current.isLoading).toBe(false);
+	});
+});
+
+describe("DocumentContext load failure", () => {
+	beforeEach(() => {
+		listByProject.mockReset();
+	});
+
+	it("clears the previous project's documents and exposes the error", async () => {
+		const docA = [{ id: "a", title: "Doc A", path: "/a", createdAt: "", updatedAt: "" }];
+		listByProject
+			.mockReturnValueOnce(Promise.resolve(docA))
+			.mockReturnValueOnce(Promise.reject(new Error("list failed")));
+
+		const { result } = renderHook(() => useDocumentContext(), { wrapper });
+
+		await act(async () => {
+			await result.current.loadDocuments("a", false);
+		});
+		expect(result.current.documents).toEqual(docA);
+
+		await act(async () => {
+			await result.current.loadDocuments("b", false);
+		});
+		expect(result.current.documents).toEqual([]);
+		expect(result.current.error).toBe("list failed");
 	});
 });

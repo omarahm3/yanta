@@ -42,20 +42,21 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 	// switching) cannot resolve out of order and render stale documents.
 	const latestRequestRef = useRef(0);
 
-	const loadDocuments = useCallback(
-		async (projectAlias: string, includeArchived: boolean = false) => {
+	const fetchDocuments = useCallback(
+		async (projectAlias: string, includeArchived: boolean, showLoading: boolean) => {
 			const token = ++latestRequestRef.current;
-			setIsLoading(true);
+			if (showLoading) setIsLoading(true);
 			setError(null);
 			setCurrentProjectAlias(projectAlias);
 			lastIncludeArchivedRef.current = includeArchived;
 
 			try {
-				const docs = await DocumentServiceWrapper.listByProject(projectAlias, includeArchived);
+				const docs = await DocumentServiceWrapper.listByProject(projectAlias, includeArchived, 0);
 				if (token !== latestRequestRef.current) return;
 				setDocuments(docs);
 			} catch (err) {
 				if (token !== latestRequestRef.current) return;
+				setDocuments([]);
 				setError(err instanceof Error ? err.message : "Failed to load documents");
 			} finally {
 				if (token === latestRequestRef.current) setIsLoading(false);
@@ -64,11 +65,17 @@ export const DocumentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 		[],
 	);
 
+	const loadDocuments = useCallback(
+		(projectAlias: string, includeArchived: boolean = false) =>
+			fetchDocuments(projectAlias, includeArchived, true),
+		[fetchDocuments],
+	);
+
 	const refreshDocuments = useCallback(async () => {
 		if (currentProjectAlias) {
-			await loadDocuments(currentProjectAlias, lastIncludeArchivedRef.current);
+			await fetchDocuments(currentProjectAlias, lastIncludeArchivedRef.current, false);
 		}
-	}, [currentProjectAlias, loadDocuments]);
+	}, [currentProjectAlias, fetchDocuments]);
 
 	const selectNext = useCallback(() => {
 		setSelectedIndex((prev) => Math.min(prev + 1, documentsRef.current.length - 1));
