@@ -28,6 +28,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 	className,
 }) => {
 	const [viewDate, setViewDate] = useState(() => parseLocalDate(selectedDate));
+	const [isCalendarOpen, setIsCalendarOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 
 	const selectedDateObj = useMemo(() => parseLocalDate(selectedDate), [selectedDate]);
@@ -58,18 +59,15 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 
 	const handleCalendarSelect = (date: Date) => {
 		onDateChange(formatLocalDateString(date));
+		setIsCalendarOpen(false);
 	};
 
 	const handlePrevMonth = () => {
-		const prev = new Date(viewDate);
-		prev.setMonth(prev.getMonth() - 1);
-		setViewDate(prev);
+		setViewDate(new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1));
 	};
 
 	const handleNextMonth = () => {
-		const next = new Date(viewDate);
-		next.setMonth(next.getMonth() + 1);
-		setViewDate(next);
+		setViewDate(new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1));
 	};
 
 	const isToday = formatLocalDateString(selectedDateObj) === todayLocalString();
@@ -86,7 +84,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 					<ChevronLeft size={16} />
 				</button>
 
-				<Popover.Root>
+				<Popover.Root open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
 					<Popover.Trigger asChild>
 						<button
 							ref={triggerRef}
@@ -184,6 +182,10 @@ const Calendar: React.FC<CalendarProps> = ({
 	for (let i = 1; i <= daysInMonth; i++) {
 		days.push(i);
 	}
+
+	const weeks = Array.from({ length: Math.ceil(days.length / 7) }, (_, w) =>
+		days.slice(w * 7, w * 7 + 7),
+	);
 
 	const datesWithEntriesSet = new Set(datesWithEntries);
 
@@ -301,80 +303,87 @@ const Calendar: React.FC<CalendarProps> = ({
 				</button>
 			</div>
 
-			<div className="grid grid-cols-7 gap-1 mb-1">
-				{dayLabels.map((day) => (
-					<div
-						key={day}
-						className="w-8 h-8 flex items-center justify-center text-xs text-text-dim"
-						aria-label={day}
-					>
-						{day}
-					</div>
-				))}
-			</div>
-
 			<div
 				ref={gridRef}
 				role="grid"
 				aria-label={monthName}
 				data-testid="calendar-grid"
-				className="grid grid-cols-7 gap-1"
+				className="flex flex-col gap-1"
 				onKeyDown={handleGridKeyDown}
 			>
-				{days.map((day, index) => {
-					if (day === null) {
-						return (
-							<div
-								// biome-ignore lint/suspicious/noArrayIndexKey: empty calendar cells are stable placeholders
-								key={`empty-${index}`}
-								role="gridcell"
-								tabIndex={-1}
-								aria-hidden="true"
-								className="w-8 h-8"
-							/>
-						);
-					}
-
-					const date = new Date(year, month, day);
-					const dateString = formatLocalDateString(date);
-					const isSelected = formatLocalDateString(selectedDate) === dateString;
-					const hasEntries = datesWithEntriesSet.has(dateString);
-					const isFocused = focusedDay === day;
-
-					const fullDateLabel = date.toLocaleDateString(undefined, {
-						weekday: "long",
-						year: "numeric",
-						month: "long",
-						day: "numeric",
-					});
-
-					return (
-						<button
+				{/* biome-ignore lint/a11y/useFocusableInteractive: focus moves between day cells with a roving tabindex, rows and headers are not stops */}
+				<div role="row" className="grid grid-cols-7 gap-1">
+					{dayLabels.map((day) => (
+						// biome-ignore lint/a11y/useFocusableInteractive: column headers are not focus stops in the grid
+						<div
 							key={day}
-							ref={(el) => setButtonRef(day, el)}
-							type="button"
-							role="gridcell"
-							tabIndex={isFocused ? 0 : -1}
-							aria-selected={isSelected}
-							aria-label={fullDateLabel}
-							data-has-entries={hasEntries}
-							onClick={() => {
-								onSelect(date);
-								triggerRef.current?.focus();
-							}}
-							className={cn(
-								"w-8 h-8 flex items-center justify-center text-sm rounded relative transition-colors",
-								isSelected ? "bg-accent text-white" : "hover:bg-glass-bg/20",
-								hasEntries && !isSelected && "text-accent",
-							)}
+							role="columnheader"
+							className="w-8 h-8 flex items-center justify-center text-xs text-text-dim"
 						>
 							{day}
-							{hasEntries && !isSelected && (
-								<span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 bg-accent rounded-full" />
-							)}
-						</button>
-					);
-				})}
+						</div>
+					))}
+				</div>
+				{weeks.map((week, w) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: week rows are positional within the month
+					// biome-ignore lint/a11y/useFocusableInteractive: focus moves between day cells with a roving tabindex
+					<div key={w} role="row" className="grid grid-cols-7 gap-1">
+						{week.map((day, index) => {
+							if (day === null) {
+								return (
+									<div
+										// biome-ignore lint/suspicious/noArrayIndexKey: empty calendar cells are stable placeholders
+										key={`empty-${index}`}
+										role="gridcell"
+										tabIndex={-1}
+										aria-hidden="true"
+										className="w-8 h-8"
+									/>
+								);
+							}
+
+							const date = new Date(year, month, day);
+							const dateString = formatLocalDateString(date);
+							const isSelected = formatLocalDateString(selectedDate) === dateString;
+							const hasEntries = datesWithEntriesSet.has(dateString);
+							const isFocused = focusedDay === day;
+
+							const fullDateLabel = date.toLocaleDateString(undefined, {
+								weekday: "long",
+								year: "numeric",
+								month: "long",
+								day: "numeric",
+							});
+
+							return (
+								<button
+									key={day}
+									ref={(el) => setButtonRef(day, el)}
+									type="button"
+									role="gridcell"
+									tabIndex={isFocused ? 0 : -1}
+									aria-selected={isSelected}
+									aria-label={fullDateLabel}
+									data-has-entries={hasEntries}
+									onClick={() => {
+										onSelect(date);
+										triggerRef.current?.focus();
+									}}
+									className={cn(
+										"w-8 h-8 flex items-center justify-center text-sm rounded relative transition-colors",
+										isSelected ? "bg-accent text-on-accent" : "hover:bg-glass-bg/20",
+										hasEntries && !isSelected && "text-accent",
+									)}
+								>
+									{day}
+									{hasEntries && !isSelected && (
+										<span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 bg-accent rounded-full" />
+									)}
+								</button>
+							);
+						})}
+					</div>
+				))}
 			</div>
 		</div>
 	);

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DatePicker } from "../DatePicker";
 
@@ -81,6 +81,51 @@ describe("DatePicker", () => {
 		fireEvent.click(prevMonthButton);
 
 		expect(screen.getByText(/December 2025/)).toBeInTheDocument();
+	});
+
+	it("navigates months from day 31 without skipping", () => {
+		render(<DatePicker selectedDate="2026-03-31" onDateChange={vi.fn()} />);
+		fireEvent.click(screen.getByRole("button", { name: /March 31, 2026/ }));
+		fireEvent.click(screen.getByLabelText("Previous month"));
+		expect(screen.getByText("February 2026")).toBeInTheDocument();
+		cleanup();
+
+		render(<DatePicker selectedDate="2026-01-31" onDateChange={vi.fn()} />);
+		fireEvent.click(screen.getByRole("button", { name: /January 31, 2026/ }));
+		fireEvent.click(screen.getByLabelText("Next month"));
+		expect(screen.getByText("February 2026")).toBeInTheDocument();
+	});
+
+	it("closes the calendar after a day is picked", () => {
+		const onDateChange = vi.fn();
+		render(<DatePicker selectedDate={today} onDateChange={onDateChange} />);
+		fireEvent.click(screen.getByRole("button", { name: /January 30, 2026/ }));
+
+		fireEvent.click(screen.getByRole("gridcell", { name: /January 15, 2026/ }));
+
+		expect(onDateChange).toHaveBeenCalledWith("2026-01-15");
+		expect(screen.queryByTestId("calendar-grid")).toBeNull();
+	});
+
+	it("selected day uses on-accent foreground", () => {
+		render(<DatePicker selectedDate={today} onDateChange={vi.fn()} />);
+		fireEvent.click(screen.getByRole("button", { name: /January 30, 2026/ }));
+
+		const selected = screen.getByRole("gridcell", { name: /January 30, 2026/ });
+		expect(selected).toHaveClass("text-on-accent");
+		expect(selected).not.toHaveClass("text-white");
+	});
+
+	it("calendar grid exposes rows and column headers", () => {
+		render(<DatePicker selectedDate={today} onDateChange={vi.fn()} />);
+		fireEvent.click(screen.getByRole("button", { name: /January 30, 2026/ }));
+
+		const grid = screen.getByRole("grid");
+		expect(within(grid).getAllByRole("columnheader")).toHaveLength(7);
+		expect(within(grid).getAllByRole("row").length).toBeGreaterThanOrEqual(5);
+		for (const cell of within(grid).getAllByRole("gridcell")) {
+			expect(cell.parentElement).toHaveAttribute("role", "row");
+		}
 	});
 
 	it("shows today button", () => {

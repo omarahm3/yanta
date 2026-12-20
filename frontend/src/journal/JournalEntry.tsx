@@ -112,8 +112,6 @@ const JournalEntryComponent: React.FC<JournalEntryProps> = ({
 			data-testid="journal-entry"
 			className={itemClasses}
 			style={{ ...borderStyle, ...backgroundStyle }}
-			role="listitem"
-			aria-selected={isSelected}
 			data-highlighted={isHighlighted}
 			data-selected={isSelected}
 		>

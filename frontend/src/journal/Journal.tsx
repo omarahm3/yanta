@@ -167,7 +167,6 @@ const JournalComponent: React.FC<JournalProps> = ({
 														transform: `translateY(${virtualRow.start}px)`,
 													}}
 													role="listitem"
-													aria-selected={isSelected}
 													tabIndex={isHighlighted ? 0 : -1}
 													onFocus={() => controller.setHighlightedIndex(index)}
 												>
@@ -193,7 +192,6 @@ const JournalComponent: React.FC<JournalProps> = ({
 												<div
 													key={entry.id}
 													role="listitem"
-													aria-selected={isSelected}
 													tabIndex={isHighlighted ? 0 : -1}
 													onFocus={() => controller.setHighlightedIndex(index)}
 												>

@@ -99,7 +99,8 @@ describe("JournalEntry", () => {
 		const entry = screen.getByTestId("journal-entry");
 		// Use data attribute instead of inline style check
 		expect(entry).toHaveAttribute("data-selected", "true");
-		expect(entry).toHaveAttribute("aria-selected", "true");
+		expect(entry).not.toHaveAttribute("aria-selected");
+		expect(entry).not.toHaveAttribute("role");
 	});
 
 	it("renders project alias when present", () => {
