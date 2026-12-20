@@ -84,8 +84,8 @@ export async function restoreDocument(path: string): Promise<void> {
 export async function moveDocumentToProject(
 	path: string,
 	targetProjectAlias: string,
-): Promise<void> {
-	await MoveToProject(path, targetProjectAlias);
+): Promise<string> {
+	return await MoveToProject(path, targetProjectAlias);
 }
 
 export async function getDocumentHash(path: string): Promise<string> {

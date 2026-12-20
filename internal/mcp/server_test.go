@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // fakeVault is a configurable in-memory Vault for tests.
@@ -58,7 +60,12 @@ func (f *fakeVault) UpdateDocument(_ context.Context, path string, title, md *st
 	f.updatedPath, f.updatedTitle, f.updatedMD, f.updatedTags = path, title, md, tags
 	return f.err
 }
-func (f *fakeVault) MoveDocument(_ context.Context, _, _ string) error        { return f.err }
+func (f *fakeVault) MoveDocument(_ context.Context, _, target string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return "projects/@" + target + "/doc-moved.json", nil
+}
 func (f *fakeVault) DeleteDocument(_ context.Context, _ string, _ bool) error { return f.err }
 func (f *fakeVault) AppendJournal(_ context.Context, _, content string, tags []string, _ string) (JournalEntryInfo, error) {
 	if f.err != nil {
@@ -197,5 +204,14 @@ func TestWithAuth(t *testing.T) {
 				t.Errorf("got %d, want %d", rec.Code, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestRecoverPanicsTurnsPanicIntoError(t *testing.T) {
+	handler := recoverPanics(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		panic("slice bounds out of range")
+	})
+	if _, err := handler(context.Background(), "tools/call", nil); err == nil {
+		t.Fatal("expected a handler panic to surface as an error")
 	}
 }

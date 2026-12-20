@@ -35,6 +35,7 @@ interface RecentDocumentsState {
 	documents: RecentDocument[];
 	addRecentDocument: (doc: Omit<RecentDocument, "lastOpened">) => void;
 	removeRecentDocument: (path: string) => void;
+	renameRecentDocument: (oldPath: string, newPath: string, projectAlias: string) => void;
 	clearRecentDocuments: () => void;
 	updateRecentDocumentTitle: (path: string, title: string) => void;
 	setDocuments: (docs: RecentDocument[]) => void;
@@ -134,6 +135,16 @@ export const useRecentDocumentsStore = create<RecentDocumentsState>()(
 					documents: state.documents.filter((d) => d.path !== path),
 				}));
 			},
+			renameRecentDocument: (oldPath, newPath, projectAlias) => {
+				set((state) => {
+					if (!state.documents.some((d) => d.path === oldPath)) return state;
+					return {
+						documents: state.documents
+							.filter((d) => d.path !== newPath)
+							.map((d) => (d.path === oldPath ? { ...d, path: newPath, projectAlias } : d)),
+					};
+				});
+			},
 			clearRecentDocuments: () => {
 				try {
 					localStorage.removeItem(STORAGE_KEY);
@@ -175,6 +186,7 @@ export function useRecentDocuments(): UseRecentDocumentsReturn {
 	const removeRecentDocument = useRecentDocumentsStore((s) => s.removeRecentDocument);
 	const clearRecentDocuments = useRecentDocumentsStore((s) => s.clearRecentDocuments);
 	const updateRecentDocumentTitle = useRecentDocumentsStore((s) => s.updateRecentDocumentTitle);
+	const renameRecentDocument = useRecentDocumentsStore((s) => s.renameRecentDocument);
 	const setDocuments = useRecentDocumentsStore((s) => s.setDocuments);
 	const documentsPathSignature = useMemo(() => documents.map((d) => d.path).join("|"), [documents]);
 
@@ -196,12 +208,18 @@ export function useRecentDocuments(): UseRecentDocumentsReturn {
 				removeRecentDocument(ev.data.path);
 			}
 		});
+		const unsubMoved = Events.On("yanta/entry/moved", (ev) => {
+			if (ev.data?.path && ev.data?.newPath) {
+				renameRecentDocument(ev.data.path, ev.data.newPath, ev.data.newPath.split("/")[1]);
+			}
+		});
 		return () => {
 			window.removeEventListener("storage", handleStorage);
 			unsubUpdated();
 			unsubDeleted();
+			unsubMoved();
 		};
-	}, [updateRecentDocumentTitle, removeRecentDocument]);
+	}, [updateRecentDocumentTitle, removeRecentDocument, renameRecentDocument]);
 
 	// Fetch fresh titles for stored documents and persist to store
 	useEffect(() => {

@@ -40,6 +40,7 @@ type EntryRestoredData struct {
 
 type EntryMovedData struct {
 	Path          string `json:"path,omitempty"`
+	NewPath       string `json:"newPath"`
 	FromProjectID string `json:"fromProjectId"`
 	ToProjectID   string `json:"toProjectId"`
 }
@@ -95,7 +96,7 @@ const (
 	TagListAccessed     = "yanta/tag/list-accessed"   // payload: {count, limit, offset}
 	DocumentTagsUpdated = "yanta/document/tags"       // payload: {path, tags}
 	SearchPerformed     = "yanta/search/performed"    // payload: {query, resultCount, duration}
-	EntryMoved          = "yanta/entry/moved"         // payload: {path, fromProjectId, toProjectId}
+	EntryMoved          = "yanta/entry/moved"         // payload: {path, newPath, fromProjectId, toProjectId}
 	EntryCountChanged   = "yanta/project/entry-count"            // payload: {projectId, count}
 	VaultReindexed      = "yanta/vault/reindexed"                // payload: {reason}; vault content changed wholesale (sync pull / manual reindex)
 	EntryExternalChange = "yanta/entry/external-change"          // payload: {path}; file changed on disk outside the app
