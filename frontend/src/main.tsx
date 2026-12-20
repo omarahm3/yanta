@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { ReducedEffectsInit } from "@/shared/stores/appearance.store";
 import { ThemeInit } from "@/shared/stores/theme.store";
 import { CrashBoundary } from "./app/CrashBoundary";
+import { PreferencesStoreInit } from "./app/PreferencesStoreInit";
 import { HotkeyProvider } from "./hotkeys";
 import { ToastProvider } from "./shared/ui/Toast";
 import { BackendLogger, enableBackendLogging } from "./shared/utils/backendLogger";
@@ -74,6 +75,7 @@ if (isQuickCapture) {
 					<CrashBoundary>
 						<ToastProvider>
 							<HotkeyProvider>
+								<PreferencesStoreInit />
 								<ThemeInit />
 								<ReducedEffectsInit />
 								<QuickCapture />
