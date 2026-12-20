@@ -65,15 +65,9 @@ function readPersistedState(): PersistedPluginState {
 }
 
 async function writePersistedState(state: PersistedPluginState): Promise<void> {
-	const store = usePreferencesStore.getState();
-	const current = store.overrides?.plugins?.[PLUGIN_STATE_ID];
-	const merged = {
-		...(current ?? {}),
-		[PLUGIN_STATE_ENABLED_KEY]: state.enabled,
-	};
-	await store.saveOverrides({
+	await usePreferencesStore.getState().saveOverrides({
 		plugins: {
-			[PLUGIN_STATE_ID]: merged,
+			[PLUGIN_STATE_ID]: { [PLUGIN_STATE_ENABLED_KEY]: state.enabled },
 		},
 	});
 }
@@ -276,6 +270,9 @@ export async function registerInstalledPlugins(): Promise<void> {
 			continue;
 		}
 		if (record.status !== "ok") {
+			continue;
+		}
+		if (!record.enabled) {
 			continue;
 		}
 
