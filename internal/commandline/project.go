@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,35 +111,27 @@ func (pc *ProjectCommands) Parse(cmd string) (*ProjectResult, error) {
 func (pc *ProjectCommands) registerCommands() {
 	pc.parser.MustRegister(formatCommand(string(ProjectCommandNew), `\s+(.+)$`), pc.handleNew)
 	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandArchive), `\s+(@\w+)\s+--force$`),
+		formatCommand(string(ProjectCommandArchive), `\s+(@[a-z0-9-]+)\s+--force$`),
 		pc.handleArchiveForce,
 	)
 	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandArchive), `\s+(@\w+)$`),
+		formatCommand(string(ProjectCommandArchive), `\s+(@[a-z0-9-]+)$`),
 		pc.handleArchive,
 	)
 	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandUnarchive), `\s+(@\w+)$`),
+		formatCommand(string(ProjectCommandUnarchive), `\s+(@[a-z0-9-]+)$`),
 		pc.handleUnarchive,
 	)
 	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandRename), `\s+(@\w+)\s+(.+)$`),
+		formatCommand(string(ProjectCommandRename), `\s+(@[a-z0-9-]+)\s+(.+)$`),
 		pc.handleRename,
 	)
 	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandDelete), `\s+(@\w+)(?:\s+--(force|hard))+$`),
+		formatCommand(string(ProjectCommandDelete), `\s+(@[a-z0-9-]+)((?:\s+--(?:force|hard))+)$`),
 		pc.handleDeleteWithFlags,
 	)
 	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandDelete), `\s+(@\w+)\s+--force$`),
-		pc.handleDeleteForce,
-	)
-	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandDelete), `\s+(@\w+)\s+--hard$`),
-		pc.handleDeleteHard,
-	)
-	pc.parser.MustRegister(
-		formatCommand(string(ProjectCommandDelete), `\s+(@\w+)$`),
+		formatCommand(string(ProjectCommandDelete), `\s+(@[a-z0-9-]+)$`),
 		pc.handleDelete,
 	)
 	pc.parser.MustRegister(`^(help|\?)$`, pc.handleHelp)
@@ -356,6 +349,10 @@ func (pc *ProjectCommands) handleUnarchive(matches []string, fullCommand string)
 		}, nil
 	}
 
+	if err := pc.documentService.RestoreByProject(context.Background(), proj.Alias); err != nil {
+		return nil, err
+	}
+
 	err = pc.projectService.Restore(context.Background(), proj.ID)
 	if err != nil {
 		return nil, err
@@ -468,64 +465,14 @@ func (pc *ProjectCommands) handleDelete(matches []string, fullCommand string) (*
 	}, nil
 }
 
-func (pc *ProjectCommands) handleDeleteForce(
-	matches []string,
-	fullCommand string,
-) (*Result, error) {
-	alias := matches[1]
-
-	proj, alreadyDeleted, err := pc.findProjectByAlias(alias)
-	if err != nil {
-		return nil, err
-	}
-
-	if proj == nil {
-		return &Result{
-			Success: false,
-			Message: fmt.Sprintf("project not found: %s", alias),
-		}, nil
-	}
-
-	if alreadyDeleted {
-		return &Result{
-			Success: true,
-			Message: fmt.Sprintf("project already deleted: %s", proj.Name),
-			Data: ProjectResultData{
-				Project: proj,
-				Alias:   alias,
-				Flags:   []string{"--force"},
-			},
-		}, nil
-	}
-
-	entryCount, err := pc.softDeleteProject(proj)
-	if err != nil {
-		return nil, err
-	}
-
-	message := fmt.Sprintf("force deleted project: %s", proj.Name)
-	if entryCount > 0 {
-		message += fmt.Sprintf(" (soft deleted %d entries)", entryCount)
-	}
-
-	return &Result{
-		Success: true,
-		Message: message,
-		Data: ProjectResultData{
-			Project: proj,
-			Alias:   alias,
-			Flags:   []string{"--force"},
-		},
-	}, nil
-}
-
 func (pc *ProjectCommands) handleDeleteWithFlags(
 	matches []string,
 	fullCommand string,
 ) (*Result, error) {
 	alias := matches[1]
-	hasForce := strings.Contains(fullCommand, "--force")
-	hasHard := strings.Contains(fullCommand, "--hard")
+	flagArgs := strings.Fields(matches[2])
+	hasForce := slices.Contains(flagArgs, "--force")
+	hasHard := slices.Contains(flagArgs, "--hard")
 
 	proj, alreadyDeleted, err := pc.findProjectByAlias(alias)
 	if err != nil {
@@ -637,47 +584,6 @@ func (pc *ProjectCommands) handleDeleteWithFlags(
 	}, nil
 }
 
-func (pc *ProjectCommands) handleDeleteHard(
-	matches []string,
-	fullCommand string,
-) (*Result, error) {
-	alias := matches[1]
-
-	proj, _, err := pc.findProjectByAlias(alias)
-	if err != nil {
-		return nil, err
-	}
-
-	if proj == nil {
-		return &Result{
-			Success: false,
-			Message: fmt.Sprintf("project not found: %s", alias),
-		}, nil
-	}
-
-	entryCount, err := pc.projectService.GetDocumentCount(context.Background(), proj.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	message := fmt.Sprintf("Confirm permanently deleting project '%s'", proj.Name)
-	if entryCount > 0 {
-		message += fmt.Sprintf(" (hard delete %d entries and all files)", entryCount)
-	}
-
-	return &Result{
-		Success: true,
-		Message: message,
-		Data: ProjectResultData{
-			Project:              proj,
-			Alias:                alias,
-			Flags:                []string{"--hard"},
-			RequiresConfirmation: true,
-			ConfirmationCommand:  fmt.Sprintf("delete %s --force --hard", alias),
-		},
-	}, nil
-}
-
 func (pc *ProjectCommands) handleHelp(matches []string, fullCommand string) (*Result, error) {
 	return &Result{
 		Success: true,
@@ -718,11 +624,11 @@ func (pc *ProjectCommands) softDeleteProject(proj *project.Project) (int, error)
 		return 0, err
 	}
 
-	if err := pc.documentService.SoftDeleteByProject(context.Background(), proj.Alias); err != nil {
+	if err := pc.projectService.SoftDelete(context.Background(), proj.ID); err != nil {
 		return 0, err
 	}
 
-	if err := pc.projectService.SoftDelete(context.Background(), proj.ID); err != nil {
+	if err := pc.documentService.SoftDeleteByProject(context.Background(), proj.Alias); err != nil {
 		return 0, err
 	}
 
