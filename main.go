@@ -107,11 +107,14 @@ func run() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 			Middleware: application.ChainMiddleware(
-				createCustomAssetHandler(func() *asset.Service { return a.Bindings.Assets }),
+				createCustomAssetHandler(profileSuffix(config.GetAppRootDirectory()), func() *asset.Service { return a.Bindings.Assets }),
 			),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath: filepath.Join(config.GetAppRootDirectory(), "webview"),
 		},
 		ShouldQuit: func() bool { return a.ShouldQuit() },
 	})
@@ -170,13 +173,12 @@ func run() {
 	quickcapture.SetApp(wailsApp)
 
 	initTheme := config.GetTheme()
-	bgColour := application.NewRGBA(35, 38, 41, 255)
+	bgColour := config.WindowBackgroundColour(initTheme, config.SystemPrefersDark())
 	macAppearance := application.NSAppearanceNameDarkAqua
 	customTheme := getWindowsCustomTheme()
 	winTheme := application.Dark
 
 	if initTheme == config.ThemeLight {
-		bgColour = application.NewRGBA(244, 246, 248, 255)
 		macAppearance = application.NSAppearanceNameAqua
 		customTheme = getLightWindowsTheme()
 		winTheme = application.Light
@@ -283,6 +285,11 @@ func run() {
 		mainWindow.ExecJS("window.dispatchEvent(new CustomEvent('yanta:navigate', {detail: {page: 'settings'}}))")
 	})
 	appSubMenu.AddSeparator()
+	if runtimePkg.GOOS == "darwin" {
+		appSubMenu.AddRole(application.Hide)
+		appSubMenu.AddRole(application.HideOthers)
+		appSubMenu.AddSeparator()
+	}
 	quitAppItem := appSubMenu.Add("Quit")
 	quitAppItem.OnClick(func(ctx *application.Context) {
 		wailsApp.Quit()
@@ -322,11 +329,11 @@ func run() {
 			mainWindow.Reload()
 		})
 	}
-	fullScreenItem := viewMenu.Add("Toggle Full Screen")
-	fullScreenItem.SetAccelerator("CmdOrCtrl+Shift+F")
-	fullScreenItem.OnClick(func(ctx *application.Context) {
-		mainWindow.ToggleFullscreen()
-	})
+	viewMenu.AddRole(application.ToggleFullscreen)
+
+	if runtimePkg.GOOS == "darwin" {
+		appMenu.AddRole(application.WindowMenu)
+	}
 
 	wailsApp.Menu.SetApplicationMenu(appMenu)
 	logger.Debug("native application menu created")
@@ -373,8 +380,19 @@ func run() {
 		},
 	)
 
+	geomWriter := windowcfg.NewGeometryWriter(savedGeom, 500*time.Millisecond, config.SetWindowGeometry)
+
+	wailsApp.Event.OnApplicationEvent(events.Common.ThemeChanged, func(*application.ApplicationEvent) {
+		if config.GetTheme() == config.ThemeSystem {
+			a.Bindings.Config.EmitCurrentTheme()
+		}
+	})
+
 	wailsApp.OnShutdown(func() {
 		logger.Debug("OnShutdown called")
+		if err := geomWriter.Flush(); err != nil {
+			logger.Errorf("failed to save window geometry: %v", err)
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if err := a.StopMCP(shutdownCtx); err != nil {
 			logger.Warnf("MCP server shutdown: %v", err)
@@ -431,46 +449,19 @@ func run() {
 	})
 
 	saveGeometry := func() {
-		if mainWindow.IsMaximised() {
-			prev := config.GetWindowGeometry()
-			geom := config.WindowGeometry{
-				X:         prev.X,
-				Y:         prev.Y,
-				Width:     prev.Width,
-				Height:    prev.Height,
-				Maximised: true,
-			}
-			if err := config.SetWindowGeometry(geom); err != nil {
-				logger.Errorf("failed to save window geometry: %v", err)
-			}
-			logger.Debug("saved window geometry (maximised)")
+		geom, ok := windowcfg.GeometryToSave(geomWriter.Last(), mainWindow.Bounds(), mainWindow.IsMaximised(), mainWindow.IsMinimised(), mainWindow.IsFullscreen())
+		if !ok {
 			return
 		}
-
-		bounds := mainWindow.Bounds()
-		geom := config.WindowGeometry{
-			X:         bounds.X,
-			Y:         bounds.Y,
-			Width:     bounds.Width,
-			Height:    bounds.Height,
-			Maximised: false,
-		}
-		if err := config.SetWindowGeometry(geom); err != nil {
-			logger.Errorf("failed to save window geometry: %v", err)
-		}
-		logger.Debugf("saved window geometry: X=%d Y=%d W=%d H=%d", geom.X, geom.Y, geom.Width, geom.Height)
+		geomWriter.Schedule(geom)
 	}
 
 	mainWindow.RegisterHook(events.Common.WindowDidMove, func(e *application.WindowEvent) {
-		if !mainWindow.IsMaximised() {
-			saveGeometry()
-		}
+		saveGeometry()
 	})
 
 	mainWindow.RegisterHook(events.Common.WindowDidResize, func(e *application.WindowEvent) {
-		if !mainWindow.IsMaximised() {
-			saveGeometry()
-		}
+		saveGeometry()
 	})
 
 	mainWindow.RegisterHook(events.Common.WindowMaximise, func(e *application.WindowEvent) {
@@ -564,14 +555,18 @@ func buildSingleInstanceID() string {
 	if root == "" {
 		return "com.yanta.app"
 	}
+	return "com.yanta.app.h" + profileSuffix(root)
+}
+
+// profileSuffix identifies an app root (YANTA_HOME profile) with 16 hex chars.
+func profileSuffix(root string) string {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		absRoot = root
 	}
 	normalized := strings.ToLower(filepath.Clean(absRoot))
 	hash := sha1.Sum([]byte(normalized))
-	suffix := hex.EncodeToString(hash[:8])
-	return "com.yanta.app.h" + suffix
+	return hex.EncodeToString(hash[:8])
 }
 
 // hasQuickFlag checks if --quick or -q flag is present in args
@@ -584,9 +579,19 @@ func hasQuickFlag(args []string) bool {
 	return false
 }
 
-func createCustomAssetHandler(assetService func() *asset.Service) application.Middleware {
+func createCustomAssetHandler(profile string, assetService func() *asset.Service) application.Middleware {
+	profileScript := []byte(fmt.Sprintf("window.__YANTA_PROFILE__=%q;\n", profile))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Linux/macOS webviews share localStorage across profiles; the page
+			// namespaces vault-scoped keys with this id before stores hydrate.
+			if r.URL.Path == "/profile.js" {
+				w.Header().Set("Content-Type", "text/javascript")
+				w.Header().Set("Cache-Control", "no-store")
+				_, _ = w.Write(profileScript)
+				return
+			}
+
 			// Handle asset uploads via HTTP POST (bypasses Wails RPC URL length limits)
 			if strings.HasPrefix(r.URL.Path, "/api/upload") {
 				asset.NewUploadHandler(assetService()).ServeHTTP(w, r)
