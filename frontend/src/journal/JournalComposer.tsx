@@ -53,7 +53,7 @@ export const JournalComposer: React.FC<JournalComposerProps> = ({
 				rows={2}
 				placeholder="Add an entry to this day…  (#tags supported)"
 				aria-label="Add journal entry"
-				className="w-full resize-y rounded-md border border-border bg-bg-dark px-3 py-2 text-sm text-text-primary placeholder:text-text-dim focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
+				className="w-full resize-y rounded-md border border-border bg-bg-dark px-3 py-2 text-sm text-text placeholder:text-text-dim focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
 			/>
 			<div className="mt-2 flex items-center gap-2 text-xs text-text-dim">
 				<Button size="sm" onClick={() => void submit()} disabled={!text.trim() || isSaving}>

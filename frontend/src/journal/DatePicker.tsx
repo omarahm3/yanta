@@ -81,7 +81,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 					type="button"
 					onClick={handlePrevDay}
 					aria-label="Previous day"
-					className="p-2 text-text-secondary hover:text-accent transition-colors"
+					className="p-2 text-text-dim hover:text-accent transition-colors"
 				>
 					<ChevronLeft size={16} />
 				</button>
@@ -91,7 +91,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 						<button
 							ref={triggerRef}
 							type="button"
-							className="px-4 py-2 text-sm font-medium text-text-primary hover:text-accent transition-colors"
+							className="px-4 py-2 text-sm font-medium text-text hover:text-accent transition-colors"
 						>
 							{formattedDate}
 						</button>
@@ -123,7 +123,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 					type="button"
 					onClick={handleNextDay}
 					aria-label="Next day"
-					className="p-2 text-text-secondary hover:text-accent transition-colors"
+					className="p-2 text-text-dim hover:text-accent transition-colors"
 				>
 					<ChevronRight size={16} />
 				</button>
@@ -286,7 +286,7 @@ const Calendar: React.FC<CalendarProps> = ({
 					type="button"
 					onClick={onPrevMonth}
 					aria-label="Previous month"
-					className="p-1 text-text-secondary hover:text-accent"
+					className="p-1 text-text-dim hover:text-accent"
 				>
 					<ChevronLeft size={16} />
 				</button>
@@ -295,7 +295,7 @@ const Calendar: React.FC<CalendarProps> = ({
 					type="button"
 					onClick={onNextMonth}
 					aria-label="Next month"
-					className="p-1 text-text-secondary hover:text-accent"
+					className="p-1 text-text-dim hover:text-accent"
 				>
 					<ChevronRight size={16} />
 				</button>
@@ -305,7 +305,7 @@ const Calendar: React.FC<CalendarProps> = ({
 				{dayLabels.map((day) => (
 					<div
 						key={day}
-						className="w-8 h-8 flex items-center justify-center text-xs text-text-secondary"
+						className="w-8 h-8 flex items-center justify-center text-xs text-text-dim"
 						aria-label={day}
 					>
 						{day}
