@@ -56,7 +56,7 @@ func (v *Vault) WriteProjectMetadata(metadata *ProjectMetadata) error {
 		return fmt.Errorf("marshaling metadata: %w", err)
 	}
 
-	if err := os.WriteFile(metadataPath, data, 0644); err != nil {
+	if err := WriteFileAtomic(metadataPath, data, 0o600); err != nil {
 		return fmt.Errorf("writing metadata file: %w", err)
 	}
 

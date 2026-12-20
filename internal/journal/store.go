@@ -102,15 +102,8 @@ func (s *Store) WriteFile(projectAlias, date string, file *JournalFile) error {
 		return fmt.Errorf("marshal journal file: %w", err)
 	}
 
-	// Write atomically using temp file
-	tmpPath := absPath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return fmt.Errorf("writing temp file: %w", err)
-	}
-
-	if err := os.Rename(tmpPath, absPath); err != nil {
-		os.Remove(tmpPath) // Clean up temp file
-		return fmt.Errorf("renaming temp file: %w", err)
+	if err := vault.WriteFileAtomic(absPath, data, 0o600); err != nil {
+		return fmt.Errorf("writing journal file: %w", err)
 	}
 
 	return nil

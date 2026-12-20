@@ -147,7 +147,7 @@ func (w *FileWriter) WriteFile(relativePath string, doc *DocumentFile) error {
 			fmt.Errorf("%w: file too large (%d bytes)", ErrValidation, len(jsonData)))
 	}
 
-	if err := writeFileAtomic(absPath, jsonData); err != nil {
+	if err := vault.WriteFileAtomic(absPath, jsonData, 0o600); err != nil {
 		return wrapIOError("write", relativePath, fmt.Errorf("%w: %v", ErrWriteFailed, err))
 	}
 
@@ -274,37 +274,6 @@ func (l *FileLister) ListFilesRecursive() ([]string, error) {
 	}
 
 	return allPaths, nil
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmpFile, err := os.CreateTemp(dir, ".tmp-doc-*.tmp")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := tmpFile.Write(data); err != nil {
-		tmpFile.Close()
-		return fmt.Errorf("writing temp file: %w", err)
-	}
-
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		return fmt.Errorf("syncing temp file: %w", err)
-	}
-
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("closing temp file: %w", err)
-	}
-
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("renaming temp file: %w", err)
-	}
-
-	return nil
 }
 
 type FileManager struct {

@@ -232,7 +232,7 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		if isNew {
 			_ = s.fm.DeleteFile(docPath)
 		} else {
-			if rerr := writeFileAtomic(docAbsPath, oldRaw); rerr != nil {
+			if rerr := vault.WriteFileAtomic(docAbsPath, oldRaw, 0o600); rerr != nil {
 				logger.WithError(rerr).WithField("path", docPath).Error("failed to restore previous document content after index failure")
 			} else {
 				s.noteAppWrite(docPath, existing)

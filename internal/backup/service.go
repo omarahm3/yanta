@@ -576,6 +576,9 @@ func copyDir(src, dst string) error {
 		}
 		dstPath := filepath.Join(dst, relPath)
 
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to copy symlink: %s", path)
+		}
 		if info.IsDir() {
 			return os.MkdirAll(dstPath, info.Mode())
 		}

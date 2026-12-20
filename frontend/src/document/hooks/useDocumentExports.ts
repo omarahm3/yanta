@@ -33,6 +33,12 @@ export function exportBaseName(title: string): string {
 	return base || "untitled";
 }
 
+// GTK's save dialog returns the typed name without the filter's extension, and
+// the backend rejects export paths that do not end in the expected one.
+function withExtension(path: string, ext: string): string {
+	return path.toLowerCase().endsWith(ext) ? path : `${path}${ext}`;
+}
+
 // Encode arbitrary bytes as base64 for the backend ExportCanvasImage payload.
 // Chunked to stay well under argument-count limits for large images.
 function bytesToBase64(bytes: Uint8Array): string {
@@ -59,7 +65,7 @@ export function useDocumentExports({
 		}
 		try {
 			const defaultFilename = `${exportBaseName(documentTitle)}.md`;
-			const outputPath = await Dialogs.SaveFile({
+			const chosenPath = await Dialogs.SaveFile({
 				Title: "Export to Markdown",
 				Filename: defaultFilename,
 				Filters: [
@@ -70,9 +76,10 @@ export function useDocumentExports({
 				],
 			});
 
-			if (!outputPath) {
+			if (!chosenPath) {
 				return;
 			}
+			const outputPath = withExtension(chosenPath, ".md");
 
 			await flushUnsaved();
 			await ExportDocument(
@@ -94,7 +101,7 @@ export function useDocumentExports({
 		}
 		try {
 			const defaultFilename = `${exportBaseName(documentTitle)}.pdf`;
-			const outputPath = await Dialogs.SaveFile({
+			const chosenPath = await Dialogs.SaveFile({
 				Title: "Export to PDF",
 				Filename: defaultFilename,
 				Filters: [
@@ -105,9 +112,10 @@ export function useDocumentExports({
 				],
 			});
 
-			if (!outputPath) {
+			if (!chosenPath) {
 				return;
 			}
+			const outputPath = withExtension(chosenPath, ".pdf");
 
 			await flushUnsaved();
 			await ExportToPDF(
@@ -134,7 +142,7 @@ export function useDocumentExports({
 				const themeSuffix = theme ? `-${theme}` : "";
 				const themeLabel = theme === "dark" ? " (Dark)" : theme === "light" ? " (Light)" : "";
 				const defaultFilename = `${exportBaseName(documentTitle)}${themeSuffix}.${format}`;
-				const outputPath = await Dialogs.SaveFile({
+				const chosenPath = await Dialogs.SaveFile({
 					Title:
 						format === "png" ? `Export Canvas to PNG${themeLabel}` : `Export Canvas to SVG${themeLabel}`,
 					Filename: defaultFilename,
@@ -146,9 +154,10 @@ export function useDocumentExports({
 					],
 				});
 
-				if (!outputPath) {
+				if (!chosenPath) {
 					return;
 				}
+				const outputPath = withExtension(chosenPath, `.${format}`);
 
 				let data: string;
 				if (format === "png") {

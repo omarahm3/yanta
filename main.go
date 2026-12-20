@@ -51,6 +51,8 @@ func main() {
 }
 
 func run() {
+	restrictUmask()
+
 	if err := config.Init(); err != nil {
 		fatalStartup(fmt.Sprintf("Failed to initialize config: %v", err))
 	}

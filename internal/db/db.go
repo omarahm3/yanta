@@ -29,7 +29,7 @@ func DefaultPath() string {
 
 func OpenDB(path string) (*sql.DB, error) {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("%w: failed to create directory %s: %v", ErrFailedToOpenDB, dir, err)
 	}
 
@@ -49,6 +49,15 @@ func OpenDB(path string) (*sql.DB, error) {
 	if err := ApplyPragmas(db, useWAL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%w: %w", ErrFailedToApplyPragmas, err)
+	}
+
+	if useWAL {
+		for _, p := range []string{path, path + "-wal", path + "-shm"} {
+			if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+				db.Close()
+				return nil, fmt.Errorf("%w: restricting permissions on %s: %v", ErrFailedToOpenDB, p, err)
+			}
+		}
 	}
 
 	return db, nil
