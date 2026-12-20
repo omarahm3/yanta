@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      "@wailsio/runtime": path.resolve(__dirname, "./vitest.wailsRuntime.ts"),
       "@/app": path.resolve(__dirname, "./src/app/index.ts"),
       "@": path.resolve(__dirname, "./src"),
     },
