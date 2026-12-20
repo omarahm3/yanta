@@ -632,6 +632,31 @@ func (s *Service) SoftDeleteByProject(ctx context.Context, projectAlias string) 
 	return nil
 }
 
+func (s *Service) RestoreByProject(ctx context.Context, projectAlias string) error {
+	projectAlias = strings.TrimSpace(projectAlias)
+	if err := project.ValidateAlias(projectAlias); err != nil {
+		return fmt.Errorf("invalid project_alias: %w", err)
+	}
+
+	paths, err := s.store.ListPathsArchivedWithProject(ctx, projectAlias)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if err := s.Restore(ctx, path); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				logger.WithField("path", path).Warn("document file missing; leaving row archived, the next scan prunes it")
+				continue
+			}
+			return fmt.Errorf("restoring %s: %w", path, err)
+		}
+	}
+
+	logger.WithField("projectAlias", projectAlias).Info("documents restored by project")
+
+	return nil
+}
+
 func (s *Service) HardDelete(ctx context.Context, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("path is required")

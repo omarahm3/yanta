@@ -1464,6 +1464,10 @@ func TestService_SoftDeleteByProject_PersistsArchivedFlag(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	require.ErrorContains(t, service.SoftDeleteByProject(ctx, "@test"), "not archived")
+
+	_, err = service.db.ExecContext(ctx, `UPDATE project SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE alias = '@test'`)
+	require.NoError(t, err)
 	require.NoError(t, service.SoftDeleteByProject(ctx, "@test"))
 	file, err := service.fm.ReadFile(path)
 	require.NoError(t, err)

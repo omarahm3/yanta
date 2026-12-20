@@ -3,6 +3,7 @@ package document
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -203,6 +204,12 @@ func (s *Store) SoftDeleteByProject(ctx context.Context, projectAlias string) er
 
 func (s *Store) SoftDeleteByProjectTx(ctx context.Context, tx *sql.Tx, projectAlias string) error {
 	return s.softDeleteByProject(ctx, tx, projectAlias)
+}
+
+// ListPathsArchivedWithProject returns the documents a project delete archived:
+// those whose deleted_at equals the project's own deleted_at.
+func (s *Store) ListPathsArchivedWithProject(ctx context.Context, projectAlias string) ([]string, error) {
+	return s.listPathsArchivedWithProject(ctx, s.db, projectAlias)
 }
 
 func boolToInt(b bool) int {
@@ -550,16 +557,54 @@ func (s *Store) softDeleteByProject(ctx context.Context, qe queryExecer, project
 		return fmt.Errorf("invalid project alias: %w", err)
 	}
 
+	var projectDeletedAt sql.NullString
+	err := qe.QueryRowContext(ctx, `SELECT deleted_at FROM project WHERE alias = ?`, projectAlias).Scan(&projectDeletedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading project deleted_at: %w", err)
+	}
+	if !projectDeletedAt.Valid {
+		return fmt.Errorf("project %s is not archived", projectAlias)
+	}
+
 	query := `
 		UPDATE doc
-		SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+		SET deleted_at = ?
 		WHERE project_alias = ? AND deleted_at IS NULL;
 	`
 
-	_, err := qe.ExecContext(ctx, query, projectAlias)
-	if err != nil {
+	if _, err := qe.ExecContext(ctx, query, projectDeletedAt.String, projectAlias); err != nil {
 		return fmt.Errorf("failed to soft delete documents by project: %w", err)
 	}
 
 	return nil
+}
+
+func (s *Store) listPathsArchivedWithProject(ctx context.Context, q queryer, projectAlias string) ([]string, error) {
+	query := `
+		SELECT doc.path
+		FROM doc
+		JOIN project ON project.alias = doc.project_alias
+		WHERE doc.project_alias = ? AND doc.deleted_at = project.deleted_at
+		ORDER BY doc.path;
+	`
+
+	rows, err := q.QueryContext(ctx, query, projectAlias)
+	if err != nil {
+		return nil, fmt.Errorf("listing documents archived with project: %w", err)
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("scanning document path: %w", err)
+		}
+		paths = append(paths, path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating document paths: %w", err)
+	}
+
+	return paths, nil
 }

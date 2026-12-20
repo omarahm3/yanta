@@ -115,7 +115,7 @@ func TestDocumentCommands_DeleteForceBypassesConfirmation(t *testing.T) {
 	require.Equal(t, "test/doc.json", docSvc.softDeletedPaths[0])
 }
 
-func TestDocumentCommands_DeleteHardExecutesImmediately(t *testing.T) {
+func TestDocumentCommands_DeleteHardRequiresConfirmation(t *testing.T) {
 	docSvc := &mockDocServiceForArchive{}
 	tagSvc := &mockTagServiceForArchive{}
 	cmds := NewDocumentCommands(docSvc, tagSvc)
@@ -123,8 +123,11 @@ func TestDocumentCommands_DeleteHardExecutesImmediately(t *testing.T) {
 	result, err := cmds.Parse("delete test/doc.json --hard")
 	require.NoError(t, err)
 	require.True(t, result.Success)
-	require.Len(t, docSvc.hardDeletedPaths, 1)
-	require.Equal(t, "test/doc.json", docSvc.hardDeletedPaths[0])
+	require.True(t, result.Data.RequiresConfirmation)
+	require.Equal(t, "delete test/doc.json --force --hard", result.Data.ConfirmationCommand)
+	require.Contains(t, result.Data.Flags, "--hard")
+	require.Empty(t, docSvc.hardDeletedPaths)
+	require.Empty(t, docSvc.softDeletedPaths)
 }
 
 func TestDocumentCommands_DeleteForceHardBypassesConfirmation(t *testing.T) {
@@ -159,4 +162,16 @@ func TestDocumentCommands_DeleteMultipleDocuments(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.Success)
 	require.Len(t, docSvc.softDeletedPaths, 2)
+}
+
+func TestDocumentCommands_DeleteFlagInPathIsNotAFlag(t *testing.T) {
+	docSvc := &mockDocServiceForArchive{}
+	tagSvc := &mockTagServiceForArchive{}
+	cmds := NewDocumentCommands(docSvc, tagSvc)
+
+	result, err := cmds.Parse("delete projects/@a/x--hard.json --force")
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, []string{"projects/@a/x--hard.json"}, docSvc.softDeletedPaths)
+	require.Empty(t, docSvc.hardDeletedPaths)
 }
