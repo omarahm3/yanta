@@ -34,8 +34,11 @@ func SetApp(app *application.App) {
 func CreateWindow(app *application.App) *application.WebviewWindow {
 	windowMutex.Lock()
 	defer windowMutex.Unlock()
+	return createLocked(app)
+}
 
-	// Close existing window if any
+// createLocked requires windowMutex to be held.
+func createLocked(app *application.App) *application.WebviewWindow {
 	if quickCaptureWindow != nil {
 		logger.Debug("closing existing Quick Capture window")
 		quickCaptureWindow.Close()
@@ -44,46 +47,48 @@ func CreateWindow(app *application.App) *application.WebviewWindow {
 
 	logger.Debug("creating Quick Capture window")
 
-	quickCaptureWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:         "Quick Capture",
-		Width:         WindowWidth,
-		Height:        WindowHeight,
-		MinWidth:      WindowWidth,
-		MinHeight:     WindowHeight,
-		Frameless:     true,
-		AlwaysOnTop:   true,
-		Hidden:        false,
-		DisableResize: true,
-		URL:           "/?mode=quick-capture",
-		// Transparent background to allow CSS rounded corners
+	w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "Quick Capture",
+		Width:            WindowWidth,
+		Height:           WindowHeight,
+		MinWidth:         WindowWidth,
+		MinHeight:        WindowHeight,
+		Frameless:        true,
+		AlwaysOnTop:      true,
+		Hidden:           false,
+		DisableResize:    true,
+		URL:              "/?mode=quick-capture",
 		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
+		BackgroundType:   application.BackgroundTypeTransparent,
 		Mac: application.MacWindow{
 			TitleBar:   application.MacTitleBarHidden,
 			Appearance: application.NSAppearanceNameDarkAqua,
+			Backdrop:   application.MacBackdropTransparent,
 		},
 		Windows: application.WindowsWindow{
 			Theme: application.Dark,
 		},
 		Linux: application.LinuxWindow{
-			WindowIsTranslucent: true,
-			WebviewGpuPolicy:    application.WebviewGpuPolicyOnDemand,
+			WebviewGpuPolicy: application.WebviewGpuPolicyOnDemand,
 		},
 	})
 
-	// Center the window after creation
-	quickCaptureWindow.Center()
+	w.Center()
 
-	// Register hook to clear reference when window is closed
-	// This prevents trying to show a destroyed WebView2 window
-	quickCaptureWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+	// Hooks run asynchronously, possibly after a replacement window was
+	// assigned, so only clear the reference if it is still this window.
+	w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		logger.Debug("Quick Capture window closing")
 		windowMutex.Lock()
-		quickCaptureWindow = nil
+		if quickCaptureWindow == w {
+			quickCaptureWindow = nil
+		}
 		windowMutex.Unlock()
 	})
 
+	quickCaptureWindow = w
 	logger.Info("Quick Capture window created")
-	return quickCaptureWindow
+	return w
 }
 
 // ShowWindow shows and focuses the Quick Capture window.
@@ -97,17 +102,12 @@ func ShowWindow() {
 			logger.Error("cannot show Quick Capture: app not set")
 			return
 		}
-		// Need to unlock before creating window (CreateWindow takes lock)
-		windowMutex.Unlock()
-		CreateWindow(wailsApp)
-		windowMutex.Lock()
+		createLocked(wailsApp)
 	}
 
-	if quickCaptureWindow != nil {
-		quickCaptureWindow.Show()
-		quickCaptureWindow.Focus()
-		logger.Debug("Quick Capture window shown and focused")
-	}
+	quickCaptureWindow.Show()
+	quickCaptureWindow.Focus()
+	logger.Debug("Quick Capture window shown and focused")
 }
 
 // CloseWindow closes the Quick Capture window.
