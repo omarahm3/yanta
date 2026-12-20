@@ -3,7 +3,7 @@ import { Minus, Square, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { IsFrameless } from "../../../bindings/yanta/internal/window/service";
-import logoImage from "../../assets/images/logo-universal.png";
+import logoImage from "../../assets/images/logo.svg";
 import { cn } from "../../shared/utils/cn";
 import { useTitleBarContext } from "../stores/titlebar.store";
 
@@ -87,16 +87,14 @@ export const TitleBar: React.FC = () => {
 							className="h-5 w-auto object-contain opacity-80"
 							aria-hidden="true"
 						/>
-						<span className="text-xs font-semibold text-text-dim/70 tracking-wide select-none">
-							YANTA
-						</span>
+						<span className="text-xs font-semibold text-text-dim tracking-wide select-none">YANTA</span>
 					</>
 				)}
 			</div>
 
 			{!isMac && (
 				<div className="absolute left-1/2 -translate-x-1/2">
-					<span className="text-xs text-text-dim/50 select-none">YANTA</span>
+					<span className="text-xs text-text-dim select-none">YANTA</span>
 				</div>
 			)}
 
@@ -104,7 +102,7 @@ export const TitleBar: React.FC = () => {
 				<div className="flex items-center gap-1">
 					<button
 						type="button"
-						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-text hover:bg-bg-dark transition-colors"
+						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim hover:text-text hover:bg-bg-dark transition-colors"
 						onClick={handleMinimize}
 						title="Minimize"
 						aria-label="Minimize window"
@@ -113,7 +111,7 @@ export const TitleBar: React.FC = () => {
 					</button>
 					<button
 						type="button"
-						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-text hover:bg-bg-dark transition-colors"
+						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim hover:text-text hover:bg-bg-dark transition-colors"
 						onClick={handleMaximize}
 						title="Maximize"
 						aria-label="Maximize window"
@@ -122,7 +120,7 @@ export const TitleBar: React.FC = () => {
 					</button>
 					<button
 						type="button"
-						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim/60 hover:text-red hover:bg-red/10 transition-colors"
+						className="flex items-center justify-center w-10 h-7 rounded-sm text-text-dim hover:text-red hover:bg-red/10 transition-colors"
 						onClick={handleClose}
 						title="Close"
 						aria-label="Close window"

@@ -51,8 +51,11 @@ export const EditorSection = React.forwardRef<HTMLDivElement, EditorSectionProps
 				>
 					<div className="space-y-4">
 						<div className="space-y-2">
-							<Label variant="uppercase">Font Size</Label>
+							<Label htmlFor="editor-font-size" variant="uppercase">
+								Font Size
+							</Label>
 							<Select
+								id="editor-font-size"
 								value={fontSize.toString()}
 								onChange={(value) =>
 									onEditorPrefsChange({ ...editorPrefs, fontSize: Number.parseInt(value, 10) })
@@ -63,8 +66,11 @@ export const EditorSection = React.forwardRef<HTMLDivElement, EditorSectionProps
 						</div>
 
 						<div className="space-y-2">
-							<Label variant="uppercase">Font Family</Label>
+							<Label htmlFor="editor-font-family" variant="uppercase">
+								Font Family
+							</Label>
 							<Select
+								id="editor-font-family"
 								value={fontFamily}
 								onChange={(value) => onEditorPrefsChange({ ...editorPrefs, fontFamily: value })}
 								options={FONT_FAMILY_OPTIONS}
@@ -73,8 +79,11 @@ export const EditorSection = React.forwardRef<HTMLDivElement, EditorSectionProps
 						</div>
 
 						<div className="space-y-2">
-							<Label variant="uppercase">Line Width</Label>
+							<Label htmlFor="editor-line-width" variant="uppercase">
+								Line Width
+							</Label>
 							<Select
+								id="editor-line-width"
 								value={lineWidth.toString()}
 								onChange={(value) =>
 									onEditorPrefsChange({ ...editorPrefs, lineWidth: Number.parseInt(value, 10) })
@@ -92,6 +101,7 @@ export const EditorSection = React.forwardRef<HTMLDivElement, EditorSectionProps
 								<div className="text-xs text-text-dim">Enable browser spellchecking in the editor.</div>
 							</div>
 							<Toggle
+								label="Spellcheck"
 								checked={spellcheck}
 								onChange={(checked) => onEditorPrefsChange({ ...editorPrefs, spellcheck: checked })}
 							/>

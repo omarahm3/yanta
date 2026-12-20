@@ -478,7 +478,12 @@ export const GitSyncSection = React.forwardRef<HTMLDivElement, GitSyncSectionPro
 								<div className="text-sm text-text">Enable Git Sync</div>
 								<div className="text-xs text-text-dim">Automatically commit and back up your notes</div>
 							</div>
-							<Toggle checked={gitSyncEnabled} onChange={onGitSyncToggle} disabled={!gitInstalled} />
+							<Toggle
+								label="Enable Git Sync"
+								checked={gitSyncEnabled}
+								onChange={onGitSyncToggle}
+								disabled={!gitInstalled}
+							/>
 						</div>
 
 						{gitSyncEnabled && (
@@ -497,8 +502,11 @@ export const GitSyncSection = React.forwardRef<HTMLDivElement, GitSyncSectionPro
 
 								<div className="space-y-4 border-t border-border pt-4">
 									<div className="space-y-2">
-										<Label variant="uppercase">Auto-commit interval</Label>
+										<Label htmlFor="git-commit-interval" variant="uppercase">
+											Auto-commit interval
+										</Label>
 										<Select
+											id="git-commit-interval"
 											value={commitInterval.toString()}
 											onChange={(val) => onCommitIntervalChange(Number.parseInt(val, 10))}
 											options={commitIntervalOptions}
@@ -515,13 +523,21 @@ export const GitSyncSection = React.forwardRef<HTMLDivElement, GitSyncSectionPro
 												Requires a Git remote (origin) in your data directory
 											</div>
 										</div>
-										<Toggle checked={autoPush} onChange={onAutoPushToggle} disabled={!gitInstalled} />
+										<Toggle
+											label="Auto-push to remote"
+											checked={autoPush}
+											onChange={onAutoPushToggle}
+											disabled={!gitInstalled}
+										/>
 									</div>
 
 									<div className="space-y-2">
-										<Label variant="uppercase">Sync branch</Label>
+										<Label htmlFor="git-sync-branch" variant="uppercase">
+											Sync branch
+										</Label>
 										{branches.length > 0 ? (
 											<Select
+												id="git-sync-branch"
 												value={selectedBranchValue}
 												onChange={handleBranchSelect}
 												options={branchOptions}
