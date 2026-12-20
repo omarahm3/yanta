@@ -37,6 +37,7 @@ export type {
 	RegisteredHotkey,
 } from "./hotkeys";
 export type { NavigationState, PageName } from "./navigation";
+export { isKnownPage } from "./navigation";
 export type { ExtendedProject, Project, ProjectType } from "./Project";
 export {
 	extendProject,
