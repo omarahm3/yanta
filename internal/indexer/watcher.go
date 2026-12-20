@@ -2,7 +2,9 @@ package indexer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,7 +151,10 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	if event.Op&fsnotify.Create == fsnotify.Create {
 		info, err := os.Stat(event.Name)
 		if err == nil && info.IsDir() {
-			_ = w.watcher.Add(event.Name)
+			if err := w.watchNewDir(event.Name); err != nil {
+				w.handleError(fmt.Errorf("watching new directory %s: %w", event.Name, err))
+			}
+			return
 		}
 	}
 
@@ -164,6 +169,34 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	}
 
 	w.scheduleIndexing(relPath, event.Op)
+}
+
+// watchNewDir watches a directory that appeared after Start and schedules any
+// documents already inside it: files created before the watch was added (a
+// git pull, or a dir created and populated faster than this event is handled)
+// emit no event of their own.
+func (w *Watcher) watchNewDir(root string) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return w.watcher.Add(path)
+		}
+		if !isDocumentFile(path) {
+			return nil
+		}
+		relPath, err := w.vault.RelativePath(path)
+		if err != nil {
+			return fmt.Errorf("converting to relative path: %w", err)
+		}
+		w.scheduleIndexing(relPath, fsnotify.Create)
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func isDocumentFile(path string) bool {
