@@ -118,9 +118,9 @@ vi.mock("../config", async (importOriginal) => {
 		...actual,
 		GLOBAL_SHORTCUTS: {
 			help: { key: "shift+/", description: "Toggle help" },
-			quit: { key: "ctrl+q", description: "Quit (background if enabled)" },
+			quit: { key: "mod+q", description: "Quit (background if enabled)" },
 			forceQuit: {
-				key: "ctrl+shift+q",
+				key: "mod+shift+q",
 				description: "Force quit application",
 			},
 			commandPalette: { key: "mod+K", description: "Open command palette" },

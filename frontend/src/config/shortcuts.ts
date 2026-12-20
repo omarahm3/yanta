@@ -9,8 +9,8 @@ export type ShortcutDef = { key: string; description: string };
 /** Global app shortcuts (App.tsx, HelpModal) */
 export const GLOBAL_SHORTCUTS = {
 	help: { key: "shift+/", description: "Toggle help" },
-	quit: { key: "ctrl+q", description: "Quit (background if enabled)" },
-	forceQuit: { key: "ctrl+shift+q", description: "Force quit application" },
+	quit: { key: "mod+q", description: "Quit (background if enabled)" },
+	forceQuit: { key: "mod+shift+q", description: "Force quit application" },
 	commandPalette: { key: "mod+K", description: "Open command palette" },
 	globalSearch: { key: "mod+shift+F", description: "Search all documents" },
 	today: { key: "mod+T", description: "Jump to today's journal" },

@@ -46,8 +46,8 @@ vi.mock("../config", async (importOriginal) => {
 			today: { key: "mod+T", description: "Jump to today's journal" },
 			switchProject: { key: "ctrl+Tab", description: "Switch to last project" },
 			help: { key: "shift+/", description: "Toggle help" },
-			quit: { key: "ctrl+q", description: "Quit (background if enabled)" },
-			forceQuit: { key: "ctrl+shift+q", description: "Force quit application" },
+			quit: { key: "mod+q", description: "Quit (background if enabled)" },
+			forceQuit: { key: "mod+shift+q", description: "Force quit application" },
 		},
 		SIDEBAR_SHORTCUTS: {
 			toggle: { key: "ctrl+b", description: "Toggle sidebar" },
@@ -374,28 +374,28 @@ describe("Global Navigation Shortcuts", () => {
 	});
 
 	describe("Quit Shortcuts", () => {
-		it("registers ctrl+q for background quit", async () => {
+		it("registers mod+q for background quit", async () => {
 			render(<MockApp />);
 
 			await waitFor(() => {
 				expect(capturedHotkeyContext).not.toBeNull();
 			});
 
-			const hotkey = findHotkey("ctrl+q");
+			const hotkey = findHotkey("mod+q");
 			expect(hotkey).toBeDefined();
 			expect(hotkey?.description).toBe("Quit (background if enabled)");
 			expect(hotkey?.allowInInput).toBe(true);
 			expect(hotkey?.capture).toBe(true);
 		});
 
-		it("registers ctrl+shift+q for force quit", async () => {
+		it("registers mod+shift+q for force quit", async () => {
 			render(<MockApp />);
 
 			await waitFor(() => {
 				expect(capturedHotkeyContext).not.toBeNull();
 			});
 
-			const hotkey = findHotkey("ctrl+shift+q");
+			const hotkey = findHotkey("mod+shift+q");
 			expect(hotkey).toBeDefined();
 			expect(hotkey?.description).toBe("Force quit application");
 			expect(hotkey?.allowInInput).toBe(true);
@@ -418,8 +418,8 @@ describe("Global Navigation Shortcuts from Multiple Starting Pages", () => {
 		{ key: "mod+T", description: "Jump to today's journal" },
 		{ key: "shift+/", description: "Toggle help" },
 		{ key: "ctrl+Tab", description: "Switch to last project" },
-		{ key: "ctrl+q", description: "Quit (background if enabled)" },
-		{ key: "ctrl+shift+q", description: "Force quit application" },
+		{ key: "mod+q", description: "Quit (background if enabled)" },
+		{ key: "mod+shift+q", description: "Force quit application" },
 	];
 
 	it("all global shortcuts are registered on App mount", async () => {
@@ -555,10 +555,10 @@ describe("Shortcut Registration Validation", () => {
 			expect(capturedHotkeyContext).not.toBeNull();
 		});
 
-		const quitHotkey = findHotkey("ctrl+q");
+		const quitHotkey = findHotkey("mod+q");
 		expect(quitHotkey?.capture).toBe(true);
 
-		const forceQuitHotkey = findHotkey("ctrl+shift+q");
+		const forceQuitHotkey = findHotkey("mod+shift+q");
 		expect(forceQuitHotkey?.capture).toBe(true);
 	});
 
