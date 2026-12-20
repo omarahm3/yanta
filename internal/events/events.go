@@ -75,6 +75,7 @@ const (
 	WindowHidden        = "yanta/window/hidden"         // payload: {reason}
 	ReindexProgress     = "reindex:progress"            // payload: {current, total, message}
 	ThemeChanged        = "yanta/app/theme"             // payload: {theme: "dark"|"light"|"system"}
+	FilesDropped        = "yanta/files-dropped"         // payload: {x, y, files: [{name, mime, dataURL}]}; macOS/Linux OS file drops
 	ProjectChanged      = "yanta/project/changed"       // payload: {id, op:'create|update|delete|restore'}
 	ProjectCreated      = "yanta/project/created"       // payload: {id, name, alias}
 	ProjectUpdated      = "yanta/project/updated"       // payload: {id, name, alias}
