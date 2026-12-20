@@ -4,6 +4,7 @@ package journal
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -176,6 +177,39 @@ func (f *JournalFile) ActiveEntries() []JournalEntry {
 		}
 	}
 	return active
+}
+
+// MergeFiles unions two copies of the same day's journal by entry ID without
+// mutating either input. An entry present in both keeps the target copy and
+// stays deleted if either side deleted it, because entries carry no per-entry
+// update time to pick a winner.
+func MergeFiles(target, local *JournalFile) *JournalFile {
+	merged := &JournalFile{
+		Meta:    target.Meta,
+		Entries: make([]JournalEntry, 0, len(target.Entries)+len(local.Entries)),
+	}
+	if local.Meta.Updated.After(merged.Meta.Updated) {
+		merged.Meta.Updated = local.Meta.Updated
+	}
+
+	index := make(map[string]int, len(target.Entries)+len(local.Entries))
+	for _, e := range target.Entries {
+		index[e.ID] = len(merged.Entries)
+		merged.Entries = append(merged.Entries, e)
+	}
+	for _, e := range local.Entries {
+		if i, ok := index[e.ID]; ok {
+			merged.Entries[i].Deleted = merged.Entries[i].Deleted || e.Deleted
+			continue
+		}
+		index[e.ID] = len(merged.Entries)
+		merged.Entries = append(merged.Entries, e)
+	}
+
+	sort.SliceStable(merged.Entries, func(i, j int) bool {
+		return merged.Entries[i].Created.Before(merged.Entries[j].Created)
+	})
+	return merged
 }
 
 // JournalEntryWithProject wraps a JournalEntry with its project alias.
