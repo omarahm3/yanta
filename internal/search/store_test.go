@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"yanta/internal/testutil"
@@ -338,5 +339,105 @@ func TestStore_TransactionRollback(t *testing.T) {
 
 	if len(paths) != 0 {
 		t.Errorf("Expected 0 results after rollback, got %d", len(paths))
+	}
+}
+
+func TestStore_Search_TrailingPunctuationAndSlash(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	store := NewStore(db)
+	ctx := context.Background()
+	path := "projects/@test/doc-1.json"
+
+	if err := store.InsertDocument(ctx, path, "Note", "", "Call Bob tomorrow. Read the docs/guide, then done", ""); err != nil {
+		t.Fatalf("InsertDocument() failed: %v", err)
+	}
+
+	for _, q := range []string{"tomorrow", "guide", "docs"} {
+		paths, err := store.Search(ctx, q)
+		if err != nil {
+			t.Fatalf("Search(%q) failed: %v", q, err)
+		}
+		if len(paths) != 1 || paths[0] != path {
+			t.Errorf("Search(%q) = %v, want [%s]", q, paths, path)
+		}
+	}
+}
+
+func TestStore_UpdateDocument_DeletesByRowid(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	store := NewStore(db)
+	ctx := context.Background()
+	pathA := "projects/@test/a.json"
+	pathB := "projects/@test/b.json"
+
+	if err := store.InsertDocument(ctx, pathA, "A", "", "alpha", ""); err != nil {
+		t.Fatalf("InsertDocument(A) failed: %v", err)
+	}
+	if err := store.InsertDocument(ctx, pathB, "B", "", "alpha", ""); err != nil {
+		t.Fatalf("InsertDocument(B) failed: %v", err)
+	}
+	for range 3 {
+		if err := store.UpdateDocument(ctx, pathA, "A", "", "beta", ""); err != nil {
+			t.Fatalf("UpdateDocument(A) failed: %v", err)
+		}
+	}
+
+	var ftsCount, mapCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fts_doc`).Scan(&ftsCount); err != nil {
+		t.Fatalf("count fts_doc: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fts_doc_rowid`).Scan(&mapCount); err != nil {
+		t.Fatalf("count fts_doc_rowid: %v", err)
+	}
+	if ftsCount != 2 || mapCount != 2 {
+		t.Fatalf("fts_doc=%d fts_doc_rowid=%d, want 2 and 2", ftsCount, mapCount)
+	}
+
+	var mapRid, ftsRid int64
+	if err := db.QueryRowContext(ctx, `SELECT rid FROM fts_doc_rowid WHERE path = ?`, pathA).Scan(&mapRid); err != nil {
+		t.Fatalf("map rid: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT rowid FROM fts_doc WHERE path = ?`, pathA).Scan(&ftsRid); err != nil {
+		t.Fatalf("fts rowid: %v", err)
+	}
+	if mapRid != ftsRid {
+		t.Errorf("map rid %d != fts_doc rowid %d", mapRid, ftsRid)
+	}
+
+	paths, err := store.Search(ctx, "beta")
+	if err != nil {
+		t.Fatalf("Search() failed: %v", err)
+	}
+	if len(paths) != 1 || paths[0] != pathA {
+		t.Errorf("Search(beta) = %v, want [%s]", paths, pathA)
+	}
+
+	if err := store.DeleteDocument(ctx, pathA); err != nil {
+		t.Fatalf("DeleteDocument(A) failed: %v", err)
+	}
+	if err := store.DeleteDocument(ctx, pathA); !errors.Is(err, ErrFTSDocNotFound) {
+		t.Errorf("second DeleteDocument(A) = %v, want ErrFTSDocNotFound", err)
+	}
+}
+
+func TestSchema_RedundantIndexesDropped(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	var n int
+	err := db.QueryRowContext(context.Background(), `
+		SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN (
+			'idx_doc_has_code', 'idx_doc_has_images', 'idx_doc_has_links', 'idx_doc_mtime',
+			'idx_doc_tag_path', 'idx_doc_link_path', 'idx_doc_asset_path', 'idx_project_alias', 'idx_tag_active'
+		)`).Scan(&n)
+	if err != nil {
+		t.Fatalf("query sqlite_master: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("%d redundant indexes still present, want 0", n)
 	}
 }
