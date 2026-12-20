@@ -21,7 +21,7 @@ import (
 //	    defer testutil.CleanupTestDB(t, database)
 //	    // ... test code
 //	}
-func SetupTestDB(t *testing.T) *sql.DB {
+func SetupTestDB(t testing.TB) *sql.DB {
 	t.Helper()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
@@ -51,7 +51,7 @@ func SetupTestDB(t *testing.T) *sql.DB {
 //	    defer testutil.CleanupTestDB(t, database)
 //	    // ... test code
 //	}
-func CleanupTestDB(t *testing.T, database *sql.DB) {
+func CleanupTestDB(t testing.TB, database *sql.DB) {
 	t.Helper()
 	if err := db.CloseDB(database); err != nil {
 		t.Errorf("Failed to close test database: %v", err)
