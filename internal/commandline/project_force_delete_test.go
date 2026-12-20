@@ -48,14 +48,13 @@ func setupProjectCommandTest(t *testing.T) projectCommandTestEnv {
 	docStore := document.NewStore(db)
 
 	idx := noopIndexer{}
-	docService := document.NewService(db, docStore, v, idx, projectCache, events.NewEventBus())
+	docService := document.NewService(db, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cmds := NewProjectCommands(
 		projectService,
 		docService,
 		v,
 		git.NewMockSyncManager(),
-		events.NewEventBus(),
 	)
 
 	cleanup := func() {

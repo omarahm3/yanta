@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"yanta/internal/document"
-	"yanta/internal/events"
 	"yanta/internal/git"
 	"yanta/internal/project"
 )
@@ -49,7 +48,6 @@ type ProjectCommands struct {
 	vault           VaultService
 	syncManager     *git.SyncManager
 	parser          *Parser
-	eventBus        *events.EventBus
 }
 
 func NewProjectCommands(
@@ -57,7 +55,6 @@ func NewProjectCommands(
 	documentService *document.Service,
 	vault VaultService,
 	syncManager *git.SyncManager,
-	eventBus *events.EventBus,
 ) *ProjectCommands {
 	pc := &ProjectCommands{
 		projectService:  projectService,
@@ -65,7 +62,6 @@ func NewProjectCommands(
 		vault:           vault,
 		syncManager:     syncManager,
 		parser:          New(ContextProject),
-		eventBus:        eventBus,
 	}
 
 	pc.registerCommands()
@@ -215,13 +211,6 @@ func (pc *ProjectCommands) handleNew(matches []string, fullCommand string) (*Res
 		return nil, err
 	}
 
-	if pc.eventBus != nil {
-		pc.eventBus.Emit("yanta/project/changed", map[string]any{
-			"id": createdProject.ID,
-			"op": "create",
-		})
-	}
-
 	return &Result{
 		Success: true,
 		Message: fmt.Sprintf("created project: %s", createdProject.Name),
@@ -308,13 +297,6 @@ func (pc *ProjectCommands) handleArchiveForce(
 		return nil, err
 	}
 
-	if pc.eventBus != nil {
-		pc.eventBus.Emit("yanta/project/changed", map[string]any{
-			"id": proj.ID,
-			"op": "delete",
-		})
-	}
-
 	return &Result{
 		Success: true,
 		Message: fmt.Sprintf("archived project: %s", proj.Name),
@@ -356,13 +338,6 @@ func (pc *ProjectCommands) handleUnarchive(matches []string, fullCommand string)
 	err = pc.projectService.Restore(context.Background(), proj.ID)
 	if err != nil {
 		return nil, err
-	}
-
-	if pc.eventBus != nil {
-		pc.eventBus.Emit("yanta/project/changed", map[string]any{
-			"id": proj.ID,
-			"op": "restore",
-		})
 	}
 
 	return &Result{
