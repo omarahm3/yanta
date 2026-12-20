@@ -57,6 +57,8 @@ export function useQuickCapture(options?: UseQuickCaptureOptions): UseQuickCaptu
 	const isSavingRef = useRef(false);
 	const optionsRef = useRef(options);
 	optionsRef.current = options;
+	const contentRef = useRef(content);
+	contentRef.current = content;
 
 	// Parse content to extract tags and project
 	const setContent = useCallback((newContent: string) => {
@@ -108,8 +110,8 @@ export function useQuickCapture(options?: UseQuickCaptureOptions): UseQuickCaptu
 
 			localStorage.setItem(LAST_PROJECT_KEY, projectAlias);
 
-			setContentInternal("");
-			setTags([]);
+			const live = contentRef.current;
+			setContent(live.startsWith(content) ? live.slice(content.length).trimStart() : live);
 
 			return { id: entry.id, projectAlias, date: entryDate(entry.created) };
 		} catch (err) {
@@ -120,7 +122,7 @@ export function useQuickCapture(options?: UseQuickCaptureOptions): UseQuickCaptu
 			isSavingRef.current = false;
 			setIsSaving(false);
 		}
-	}, [content, tags, selectedProject]);
+	}, [content, tags, selectedProject, setContent]);
 
 	const removeTag = useCallback(
 		(tagToRemove: string) => {
