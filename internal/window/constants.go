@@ -3,6 +3,7 @@ package window
 
 import (
 	"yanta/internal/config"
+	"yanta/internal/quickcapture"
 )
 
 const (
@@ -60,4 +61,8 @@ func (s *Service) SetWindowMode(mode string) error {
 
 func (s *Service) IsFrameless() bool {
 	return config.IsLinuxFrameless()
+}
+
+func (s *Service) ShowQuickCapture() {
+	quickcapture.ShowWindow()
 }

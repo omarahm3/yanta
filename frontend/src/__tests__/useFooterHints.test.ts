@@ -159,16 +159,6 @@ describe("useFooterHints", () => {
 		});
 	});
 
-	describe("Quick capture page hints", () => {
-		it("returns correct hints for quick-capture", () => {
-			const { result } = renderHook(() => useFooterHints({ currentPage: "quick-capture" }));
-			const keys = result.current.hints.map((h) => h.key);
-			expect(keys).toContain("Ctrl+ENTER");
-			expect(keys).toContain("Shift+ENTER");
-			expect(keys).toContain("ESC");
-		});
-	});
-
 	describe("Test page hints", () => {
 		it("returns correct hints for test", () => {
 			const { result } = renderHook(() => useFooterHints({ currentPage: "test" }));
@@ -270,7 +260,6 @@ describe("Priority assignments", () => {
 		expect(getHintsForPage("settings").find((h) => h.label === "Navigate sections")?.priority).toBe(
 			1,
 		);
-		expect(getHintsForPage("quick-capture").find((h) => h.label === "Save")?.priority).toBe(1);
 	});
 });
 

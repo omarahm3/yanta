@@ -12,7 +12,6 @@ export type PageContext =
 	| "search"
 	| "settings"
 	| "projects"
-	| "quick-capture"
 	| "test";
 
 export interface FooterHintContext {
@@ -100,16 +99,6 @@ function buildSearchHints(): FooterHint[] {
 	];
 }
 
-function buildQuickCaptureHints(): FooterHint[] {
-	const config = getMergedConfig();
-	const qc = config.shortcuts.quickCapture;
-	return [
-		{ key: fmt(qc.save.key), label: "Save", priority: 1 },
-		{ key: fmt(qc.saveAndStay.key), label: "Save & stay", priority: 2 },
-		{ key: fmt(qc.cancel.key), label: "Cancel", priority: 2 },
-	];
-}
-
 function buildHintsForPage(ctx: FooterHintContext): FooterHint[] {
 	const { currentPage, hasSelection = false, documentCount = 0 } = ctx;
 	switch (currentPage) {
@@ -125,8 +114,6 @@ function buildHintsForPage(ctx: FooterHintContext): FooterHint[] {
 			return buildSearchHints();
 		case "settings":
 			return [{ key: "j/k", label: "Navigate sections", priority: 1 }];
-		case "quick-capture":
-			return buildQuickCaptureHints();
 		default:
 			return [];
 	}
