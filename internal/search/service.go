@@ -141,12 +141,12 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 	})
 
 	logger.WithFields(logrus.Fields{
-		"query":       q,
+		"queryLen":    len(q),
 		"resultCount": len(allResults),
 		"docCount":    len(docResults),
 		"noteCount":   len(journalResults),
 		"duration":    duration.Milliseconds(),
-	}).Info("search completed")
+	}).Debug("search completed")
 
 	return allResults, nil
 }
