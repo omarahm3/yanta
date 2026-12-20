@@ -4,6 +4,8 @@
  * Used by hotkey registration and by Help/Settings display.
  */
 
+import { isMacPlatform } from "@/hotkeys/utils/hotkeyMatcher";
+
 export type ShortcutDef = { key: string; description: string };
 
 /** Global app shortcuts (App.tsx, HelpModal) */
@@ -24,6 +26,15 @@ export const GLOBAL_SHORTCUTS = {
 /** Sidebar (Layout.tsx) */
 export const SIDEBAR_SHORTCUTS = {
 	toggle: { key: "ctrl+b", description: "Toggle sidebar" },
+} as const satisfies Record<string, ShortcutDef>;
+
+/** Vim-style `g` leader sequences (useLeaderKeys). Not user-overridable. */
+export const LEADER_SHORTCUTS = {
+	dashboard: { key: "g d", description: "Go to Documents" },
+	journal: { key: "g j", description: "Go to Journal" },
+	search: { key: "g s", description: "Go to Search" },
+	projects: { key: "g p", description: "Go to Projects" },
+	settings: { key: "g ,", description: "Go to Settings" },
 } as const satisfies Record<string, ShortcutDef>;
 
 /** Pane (PaneContent, usePaneHotkeys) */
@@ -172,21 +183,13 @@ const KEY_DISPLAY_MAP_LOWER: Record<string, string> = Object.fromEntries(
 	Object.entries(KEY_DISPLAY_MAP).map(([k, v]) => [k.toLowerCase(), v]),
 );
 
-let _isMacCached: boolean | undefined;
-
-export function getIsMac(): boolean {
-	if (_isMacCached !== undefined) return _isMacCached;
-	_isMacCached = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-	return _isMacCached;
-}
-
 /**
  * Format hotkey string for display.
  * Platform-aware: on macOS uses ⌘/⇧/⌥/^ symbols, elsewhere uses Ctrl/Shift/Alt text.
  * "mod" → ⌘ (Mac) / Ctrl (other), "ctrl" → ^ (Mac) / Ctrl (other).
  */
 export function formatShortcutKeyForDisplay(key: string): string {
-	const isMac = getIsMac();
+	const isMac = isMacPlatform();
 	const parts = key.split("+");
 
 	if (isMac) {
@@ -256,13 +259,31 @@ export function parseDisplayKeyToConfigKey(displayKey: string, platform: string)
 		.join("+");
 }
 
+/**
+ * Hidden from Settings because no consumer reads them, the browser handles them
+ * natively (search Tab/Enter/Esc), or the binding matches e.code (pane.focusMode:
+ * Alt+Z yields "Ω" on macOS, so event.key matching cannot honor a rebind).
+ */
+const NON_REBINDABLE = new Set([
+	"commandLine.focusCommandLine",
+	"commandLine.exitCommandLine",
+	"projects.selectAll",
+	"projects.toggleArchivedProjects",
+	"search.toResults",
+	"search.open",
+	"search.unfocus",
+	"pane.focusMode",
+]);
+
 /** Flatten all config shortcuts for Settings table. IDs use config key names (e.g. global.help) for stable, safe identifiers. */
 export function getShortcutsForSettings(): { id: string; action: string; key: string }[] {
 	const entries: { id: string; action: string; key: string }[] = [];
 
 	const pushAll = (group: string, defs: Record<string, ShortcutDef>) => {
 		for (const [name, def] of Object.entries(defs)) {
-			entries.push({ id: `${group}.${name}`, action: def.description, key: def.key });
+			const id = `${group}.${name}`;
+			if (NON_REBINDABLE.has(id)) continue;
+			entries.push({ id, action: def.description, key: def.key });
 		}
 	};
 
@@ -303,7 +324,9 @@ export function getShortcutsForSettingsFromMerged(shortcuts: {
 	const entries: { id: string; action: string; key: string }[] = [];
 	const pushAll = (group: string, defs: Record<string, ShortcutDef>) => {
 		for (const [name, def] of Object.entries(defs)) {
-			entries.push({ id: `${group}.${name}`, action: def.description, key: def.key });
+			const id = `${group}.${name}`;
+			if (NON_REBINDABLE.has(id)) continue;
+			entries.push({ id, action: def.description, key: def.key });
 		}
 	};
 	pushAll("global", shortcuts.global);
