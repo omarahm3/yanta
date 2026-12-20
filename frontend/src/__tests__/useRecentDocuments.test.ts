@@ -481,4 +481,31 @@ describe("useRecentDocuments", () => {
 			vi.useFakeTimers();
 		});
 	});
+
+	describe("title validation", () => {
+		it("keeps a recent when getDocument rejects with a non-not-found error", async () => {
+			vi.clearAllTimers();
+			vi.useRealTimers();
+			const documentService = await import("../shared/services/DocumentService");
+			const getDocumentMock = vi.mocked(documentService.getDocument);
+			getDocumentMock.mockRejectedValueOnce(new Error("database is locked"));
+			const existingDocs = [
+				{ path: "/doc1", title: "Doc 1", projectAlias: "proj1", lastOpened: 1000 },
+			];
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(existingDocs));
+			await useRecentDocumentsStore.persist.rehydrate();
+
+			const { result } = renderHook(() => useRecentDocuments());
+
+			await waitFor(() => {
+				expect(getDocumentMock).toHaveBeenCalledWith("/doc1");
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+
+			expect(result.current.recentDocuments).toEqual(existingDocs);
+			vi.useFakeTimers();
+		});
+	});
 });
