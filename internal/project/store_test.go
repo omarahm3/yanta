@@ -1069,7 +1069,7 @@ func TestStore_ContextCancellation(t *testing.T) {
 	// Test with timeout context
 	ctx, cancel = context.WithTimeout(context.Background(), 1*time.Nanosecond)
 	defer cancel()
-	time.Sleep(1 * time.Millisecond) // Ensure timeout
+	<-ctx.Done()
 
 	_, err = store.Create(ctx, project)
 	assert.Error(t, err, "Create() with timeout context should have failed")

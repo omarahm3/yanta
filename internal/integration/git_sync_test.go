@@ -15,6 +15,7 @@ import (
 	"yanta/internal/events"
 	"yanta/internal/git"
 	"yanta/internal/project"
+	"yanta/internal/testenv"
 	"yanta/internal/vault"
 )
 
@@ -27,6 +28,7 @@ func TestProjectMetadataChangeTriggersGitCommit(t *testing.T) {
 	tempHome := t.TempDir()
 	overrideHome(t, tempHome)
 
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(dataDir))
