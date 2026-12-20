@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"yanta/internal/asset"
 	"yanta/internal/document"
 	"yanta/internal/events"
 	"yanta/internal/git"
 	"yanta/internal/indexer"
 	"yanta/internal/link"
+	"yanta/internal/migration"
 	"yanta/internal/project"
 	"yanta/internal/search"
 	"yanta/internal/tag"
@@ -25,134 +27,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSetShutdownHandler(t *testing.T) {
-	t.Run("sets shutdown handler successfully", func(t *testing.T) {
-		service := NewService(nil, events.NewEventBus())
+func TestService_MigrateToGitDirectory_RefusesWhileGitBusy(t *testing.T) {
+	s := NewService(nil, events.NewEventBus(), "", nil, git.NewOperationLock())
+	release, _, ok := s.gitLock.TryAcquire("sync")
+	require.True(t, ok)
+	defer release()
 
-		called := false
-		handler := func() {
-			called = true
-		}
+	target := t.TempDir()
+	err := s.MigrateToGitDirectory(context.Background(), target, migration.StrategyUseLocal)
+	assert.ErrorContains(t, err, "GIT_OPERATION_IN_PROGRESS")
 
-		service.SetShutdownHandler(handler)
-		assert.NotNil(t, service.shutdownHandler)
-
-		service.shutdownHandler()
-		assert.True(t, called, "shutdown handler should have been called")
-	})
-
-	t.Run("shutdown handler can be updated", func(t *testing.T) {
-		service := NewService(nil, events.NewEventBus())
-
-		firstCallCount := 0
-		firstHandler := func() {
-			firstCallCount++
-		}
-
-		secondCallCount := 0
-		secondHandler := func() {
-			secondCallCount++
-		}
-
-		service.SetShutdownHandler(firstHandler)
-		service.shutdownHandler()
-		assert.Equal(t, 1, firstCallCount)
-
-		service.SetShutdownHandler(secondHandler)
-		service.shutdownHandler()
-		assert.Equal(t, 1, firstCallCount, "first handler should not be called again")
-		assert.Equal(t, 1, secondCallCount, "second handler should be called")
-	})
-
-	t.Run("nil shutdown handler is safe", func(t *testing.T) {
-		service := NewService(nil, events.NewEventBus())
-		assert.Nil(t, service.shutdownHandler)
-
-		assert.NotPanics(t, func() {
-			if service.shutdownHandler != nil {
-				service.shutdownHandler()
-			}
-		})
-	})
+	entries, err := os.ReadDir(target)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }
 
-func TestMigrateToGitDirectory_ShutdownHandler(t *testing.T) {
-	t.Run("shutdown handler is called when set", func(t *testing.T) {
-		service := NewService(nil, events.NewEventBus())
+func TestService_SaveCrashReport(t *testing.T) {
+	s := NewService(nil, events.NewEventBus(), "", nil, git.NewOperationLock())
+	dir := t.TempDir()
 
-		shutdownCalled := false
-
-		service.SetShutdownHandler(func() {
-			shutdownCalled = true
-		})
-
-		assert.NotNil(t, service.shutdownHandler)
-
-		service.shutdownHandler()
-
-		assert.True(t, shutdownCalled)
-	})
-
-	t.Run("nil shutdown handler does not cause panic", func(t *testing.T) {
-		service := NewService(nil, events.NewEventBus())
-
-		assert.Nil(t, service.shutdownHandler)
-
-		assert.NotPanics(t, func() {
-			if service.shutdownHandler != nil {
-				service.shutdownHandler()
-			}
-		})
-	})
-}
-
-type mockGitService struct{}
-
-func (m *mockGitService) CheckInstalled() (bool, error) {
-	return true, nil
-}
-
-func (m *mockGitService) IsRepository(path string) (bool, error) {
-	return false, nil
-}
-
-func (m *mockGitService) Init(path string) error {
-	gitDir := filepath.Join(path, ".git")
-	return os.MkdirAll(gitDir, 0755)
-}
-
-func (m *mockGitService) CreateGitIgnore(path string, patterns []string) error {
-	gitignorePath := filepath.Join(path, ".gitignore")
-	content := ""
-	for _, pattern := range patterns {
-		content += pattern + "\n"
+	tests := []struct {
+		name    string
+		path    string
+		wantErr string
+	}{
+		{name: "empty path", path: "", wantErr: "no output path"},
+		{name: "non-log extension", path: filepath.Join(dir, "report.txt"), wantErr: "only .log"},
+		{name: "uppercase log extension", path: filepath.Join(dir, "REPORT.LOG")},
 	}
-	return os.WriteFile(gitignorePath, []byte(content), 0644)
-}
-
-func (m *mockGitService) AddAll(path string) error {
-	return nil
-}
-
-func (m *mockGitService) Commit(path, message string) error {
-	return nil
-}
-
-func (m *mockGitService) SetRemote(path, name, url string) error {
-	return nil
-}
-
-func (m *mockGitService) Push(path, remote, branch string) error {
-	return nil
-}
-
-func (m *mockGitService) GetStatus(path string) (*git.Status, error) {
-	return &git.Status{
-		Clean:     true,
-		Modified:  []string{},
-		Untracked: []string{},
-		Staged:    []string{},
-	}, nil
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := s.SaveCrashReport(context.Background(), tt.path, "crash body")
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				if tt.path != "" {
+					assert.NoFileExists(t, tt.path)
+				}
+				return
+			}
+			require.NoError(t, err)
+			content, err := os.ReadFile(tt.path)
+			require.NoError(t, err)
+			assert.Equal(t, "crash body", string(content))
+		})
+	}
 }
 
 func mustMarshalContent(content []document.BlockNoteContent) json.RawMessage {
@@ -192,7 +110,7 @@ func createTestDoc(t *testing.T, v *vault.Vault, projectAlias, title string, tag
 	err := writer.WriteFile(relPath, docFile)
 	require.NoError(t, err, "Failed to write test document")
 
-	return relPath
+	return filepath.ToSlash(relPath)
 }
 
 func TestService_ReindexDatabase(t *testing.T) {
@@ -219,8 +137,7 @@ func TestService_ReindexDatabase(t *testing.T) {
 
 		idx := indexer.New(db, v, docStore, projectStore, ftsStore, tagStore, linkStore, assetStore, git.NewMockSyncManager(), events.NewEventBus())
 
-		service := NewService(db, events.NewEventBus())
-		service.SetIndexer(idx)
+		service := NewService(db, events.NewEventBus(), "", idx, git.NewOperationLock())
 
 		ctx := context.Background()
 		err = service.ReindexDatabase(ctx)
@@ -254,8 +171,7 @@ func TestService_ReindexDatabase(t *testing.T) {
 
 		idx := indexer.New(db, v, docStore, projectStore, ftsStore, tagStore, linkStore, assetStore, git.NewMockSyncManager(), events.NewEventBus())
 
-		service := NewService(db, events.NewEventBus())
-		service.SetIndexer(idx)
+		service := NewService(db, events.NewEventBus(), "", idx, git.NewOperationLock())
 
 		err = service.ReindexDatabase(context.Background())
 		assert.NoError(t, err)
@@ -265,7 +181,7 @@ func TestService_ReindexDatabase(t *testing.T) {
 		db := testutil.SetupTestDB(t)
 		defer testutil.CleanupTestDB(t, db)
 
-		service := NewService(db, events.NewEventBus())
+		service := NewService(db, events.NewEventBus(), "", nil, git.NewOperationLock())
 
 		err := service.ReindexDatabase(context.Background())
 		assert.Error(t, err)
@@ -302,8 +218,7 @@ func TestService_ReindexDatabase(t *testing.T) {
 		err = os.Remove(fullPath)
 		require.NoError(t, err)
 
-		service := NewService(db, events.NewEventBus())
-		service.SetIndexer(idx)
+		service := NewService(db, events.NewEventBus(), "", idx, git.NewOperationLock())
 		err = service.ReindexDatabase(ctx)
 		require.NoError(t, err)
 
@@ -355,8 +270,7 @@ func TestService_ReindexDatabase(t *testing.T) {
 		ctx := context.Background()
 		require.NoError(t, idx.IndexDocument(ctx, canvasPath))
 
-		service := NewService(db, events.NewEventBus())
-		service.SetIndexer(idx)
+		service := NewService(db, events.NewEventBus(), "", idx, git.NewOperationLock())
 		require.NoError(t, service.ReindexDatabase(ctx))
 
 		linked, err := assetStore.GetDocumentAssets(ctx, canvasPath)
@@ -370,4 +284,23 @@ func TestService_ReindexDatabase(t *testing.T) {
 		assert.NoError(t, err, "asset file must survive reindex + cleanup")
 	})
 
+}
+
+func TestSanitizeFrontendLogData_BoundsDepthArraysAndRunes(t *testing.T) {
+	nested := map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": map[string]any{"e": 1}}}}}
+	out := sanitizeFrontendLogData(nested, 0)
+	a, ok := out["a"].(map[string]any)
+	require.True(t, ok)
+	b, ok := a["b"].(map[string]any)
+	require.True(t, ok)
+	c, ok := b["c"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "[depth-limited]", c["d"])
+
+	arr := sanitizeFrontendLogData(map[string]any{"list": []any{1, "x", map[string]any{"k": "v"}}}, 0)["list"]
+	items, ok := arr.([]any)
+	require.True(t, ok, "[]any must be sanitized as a list, got %T", arr)
+	assert.Len(t, items, 3)
+
+	assert.True(t, utf8.ValidString(truncateMessage(strings.Repeat("é", 300), 401)))
 }
