@@ -549,14 +549,12 @@ func TestStore_GetOrphanedAssets(t *testing.T) {
 		t.Fatalf("Failed to link asset: %v", err)
 	}
 
-	// Create orphaned asset with CreatedAt older than the 5-minute grace period
-	// to ensure it's returned by GetOrphanedAssets (which excludes recently created assets)
 	orphanedAsset := &Asset{
 		Hash:      ComputeHash([]byte("orphaned")),
 		Ext:       ".pdf",
 		Bytes:     8,
 		MIME:      "application/pdf",
-		CreatedAt: time.Now().Add(-10 * time.Minute),
+		CreatedAt: time.Now().Add(-25 * time.Hour),
 	}
 	_, err = store.Upsert(ctx, orphanedAsset)
 	if err != nil {
@@ -574,6 +572,79 @@ func TestStore_GetOrphanedAssets(t *testing.T) {
 
 	if orphans[0].Hash != orphanedAsset.Hash {
 		t.Errorf("Hash mismatch: got %s, want %s", orphans[0].Hash, orphanedAsset.Hash)
+	}
+}
+
+func TestStore_GetOrphanedAssets_GraceStartsAtUnlink(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	store := NewStore(db)
+	ctx := context.Background()
+	docPath := "projects/@test/doc-grace.json"
+
+	_, err := db.Exec(`
+		INSERT OR IGNORE INTO project (id, alias, name) VALUES ('test-id', '@test-project', 'Test Project');
+		INSERT INTO doc (path, project_alias, mtime_ns, size_bytes) VALUES (?, '@test-project', 1000000, 100)
+	`, docPath)
+	if err != nil {
+		t.Fatalf("Failed to insert test document: %v", err)
+	}
+
+	old := time.Now().Add(-25 * time.Hour)
+	a := &Asset{Hash: ComputeHash([]byte("grace")), Ext: ".png", Bytes: 5, MIME: "image/png", CreatedAt: old}
+	if _, err := store.Upsert(ctx, a); err != nil {
+		t.Fatalf("Upsert() failed: %v", err)
+	}
+	if err := store.LinkToDocument(ctx, a.Hash, docPath); err != nil {
+		t.Fatalf("LinkToDocument() failed: %v", err)
+	}
+	if err := store.UnlinkAllFromDocument(ctx, docPath); err != nil {
+		t.Fatalf("UnlinkAllFromDocument() failed: %v", err)
+	}
+
+	orphans, err := store.GetOrphanedAssets(ctx)
+	if err != nil {
+		t.Fatalf("GetOrphanedAssets() failed: %v", err)
+	}
+	if len(orphans) != 0 {
+		t.Fatalf("got %d orphans right after unlink, want 0 (grace starts at unlink)", len(orphans))
+	}
+
+	if err := store.LinkToDocument(ctx, a.Hash, docPath); err != nil {
+		t.Fatalf("LinkToDocument() failed: %v", err)
+	}
+	if err := store.UnlinkFromDocument(ctx, a.Hash, docPath); err != nil {
+		t.Fatalf("UnlinkFromDocument() failed: %v", err)
+	}
+	orphans, err = store.GetOrphanedAssets(ctx)
+	if err != nil {
+		t.Fatalf("GetOrphanedAssets() failed: %v", err)
+	}
+	if len(orphans) != 0 {
+		t.Fatalf("got %d orphans right after single unlink, want 0", len(orphans))
+	}
+
+	if _, err := db.Exec("UPDATE asset SET touched_at = ?", old.Format(time.RFC3339Nano)); err != nil {
+		t.Fatalf("aging touched_at: %v", err)
+	}
+	orphans, err = store.GetOrphanedAssets(ctx)
+	if err != nil {
+		t.Fatalf("GetOrphanedAssets() failed: %v", err)
+	}
+	if len(orphans) != 1 {
+		t.Fatalf("got %d orphans after grace elapsed, want 1", len(orphans))
+	}
+
+	if _, err := store.Upsert(ctx, &Asset{Hash: a.Hash, Ext: ".png", Bytes: 5, MIME: "image/png", CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("re-Upsert() failed: %v", err)
+	}
+	orphans, err = store.GetOrphanedAssets(ctx)
+	if err != nil {
+		t.Fatalf("GetOrphanedAssets() failed: %v", err)
+	}
+	if len(orphans) != 0 {
+		t.Fatalf("got %d orphans after re-upload, want 0 (re-upload restarts grace)", len(orphans))
 	}
 }
 

@@ -1,9 +1,8 @@
 import { useCallback, useState } from "react";
-import { CleanupOrphans, LinkToDocument } from "../../../bindings/yanta/internal/asset/service";
+import { CleanupOrphans } from "../../../bindings/yanta/internal/asset/service";
 import { isImageFileUrl } from "../../editor/utils/blockNormalize";
 import { DocumentServiceWrapper } from "../../shared/services/DocumentService";
 import type { BlockNoteBlock, DocumentKind, ExcalidrawScene } from "../../shared/types/Document";
-import { extractAssetHashes } from "../utils/assetExtractor";
 
 interface SaveDocumentParams {
 	title: string;
@@ -57,15 +56,6 @@ export const useAutoDocumentSaver = () => {
 				scene: params.scene,
 				assets: params.assets,
 			});
-
-			const assetHashes = extractAssetHashes(normalizedBlocks);
-			for (const hash of assetHashes) {
-				try {
-					await LinkToDocument(savedPath, hash);
-				} catch (err) {
-					console.warn(`Failed to link asset ${hash} to document:`, err);
-				}
-			}
 
 			const now = Date.now();
 			if (now - lastOrphanCleanupAt > ORPHAN_CLEANUP_MIN_INTERVAL_MS) {
