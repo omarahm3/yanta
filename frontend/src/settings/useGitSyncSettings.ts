@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SyncStatus } from "../../bindings/yanta/internal/git/models";
 import {
 	CheckGitInstalled,
 	GetAppHomeEnvVar,
@@ -11,7 +10,7 @@ import {
 	SetGitSyncConfig,
 } from "../../bindings/yanta/internal/system/service";
 import { useNotification } from "../shared/hooks";
-import { useSyncStore } from "../shared/stores/sync.store";
+import { reportSyncResult, useSyncStore } from "../shared/stores/sync.store";
 import type { SelectOption } from "../shared/ui";
 import { BackendLogger } from "../shared/utils/backendLogger";
 
@@ -232,32 +231,7 @@ export function useGitSyncSettings() {
 			if (result === undefined) {
 				return;
 			}
-			if (!result) {
-				info("Sync completed");
-				return;
-			}
-			switch (result.status) {
-				case SyncStatus.SyncStatusNoChanges:
-					info(result.message || "No changes to sync");
-					break;
-				case SyncStatus.SyncStatusUpToDate:
-					info(result.message || "Already in sync with remote");
-					break;
-				case SyncStatus.SyncStatusCommitted:
-					success(result.message || `Committed ${result.filesChanged} file(s)`);
-					break;
-				case SyncStatus.SyncStatusSynced:
-					success(result.message || `Synced ${result.filesChanged} file(s) to remote`);
-					break;
-				case SyncStatus.SyncStatusPushFailed:
-					warning(result.message || "Committed locally, but push failed");
-					break;
-				case SyncStatus.SyncStatusConflict:
-					error("Merge conflict detected. Please resolve conflicts manually.");
-					break;
-				default:
-					success(result.message || "Sync completed");
-			}
+			reportSyncResult(result, { info, success, warning, error });
 		} catch (err) {
 			error(String(err));
 		}
