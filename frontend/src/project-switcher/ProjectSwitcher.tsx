@@ -72,7 +72,7 @@ export const ProjectSwitcher: React.FC = () => {
 								keywords={[project.name, project.alias]}
 								onSelect={() => handleSelect(project.id)}
 							>
-								<span className="font-mono text-accent">@{project.alias}</span>
+								<span className="font-mono text-accent">{project.alias}</span>
 								<span className="flex-1 truncate text-text">{project.name}</span>
 								{isCurrent && (
 									<span className="ml-auto inline-flex items-center gap-1 text-[11px] text-text-dim">

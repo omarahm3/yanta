@@ -283,7 +283,7 @@ const PickerItemRow: React.FC<PickerItemRowProps> = React.memo(
 			<div className="flex flex-col min-w-0 flex-1">
 				<span className="text-sm truncate">{item.title}</span>
 				<span className="text-xs opacity-50 truncate">
-					@{item.projectAlias} · {formatRelativeTimeFromTimestamp(item.lastOpened)}
+					{item.projectAlias} · {formatRelativeTimeFromTimestamp(item.lastOpened)}
 				</span>
 			</div>
 		</button>
