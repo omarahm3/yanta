@@ -231,12 +231,11 @@ func (s *Store) create(ctx context.Context, qe queryExecer, d *Document) (*Docum
 	}
 
 	query := `
-		INSERT INTO doc (path, project_alias, title, kind, mtime_ns, size_bytes, has_code, has_images, has_links)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		RETURNING created_at, updated_at;
+		INSERT INTO doc (path, project_alias, title, kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`
 
-	err := qe.QueryRowContext(ctx, query, d.Path, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks)).Scan(&d.CreatedAt, &d.UpdatedAt)
+	_, err := qe.ExecContext(ctx, query, d.Path, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks), d.CreatedAt, d.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create document: %w", err)
 	}
@@ -440,14 +439,14 @@ func (s *Store) update(ctx context.Context, qe queryExecer, d *Document) (*Docum
 
 	query := `
 		UPDATE doc
-		SET project_alias = ?, title = ?, kind = ?, mtime_ns = ?, size_bytes = ?, has_code = ?, has_images = ?, has_links = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
-		WHERE path = ? AND deleted_at IS NULL
+		SET project_alias = ?, title = ?, kind = ?, mtime_ns = ?, size_bytes = ?, has_code = ?, has_images = ?, has_links = ?, created_at = ?, updated_at = ?
+		WHERE path = ?
 		RETURNING path, project_alias, title, kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at, COALESCE(deleted_at, '');
 	`
 
 	updatedDocument := &Document{}
 	var hasCodeInt, hasImagesInt, hasLinksInt int
-	err := qe.QueryRowContext(ctx, query, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks), d.Path).Scan(
+	err := qe.QueryRowContext(ctx, query, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks), d.CreatedAt, d.UpdatedAt, d.Path).Scan(
 		&updatedDocument.Path,
 		&updatedDocument.ProjectAlias,
 		&updatedDocument.Title,

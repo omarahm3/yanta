@@ -10,6 +10,10 @@ import (
 	"yanta/internal/vault"
 )
 
+// TimestampLayout is the fixed-width UTC format stored in doc.created_at and
+// doc.updated_at: it sorts lexicographically and every JS engine parses it as UTC.
+const TimestampLayout = "2006-01-02T15:04:05.000Z07:00"
+
 type Document struct {
 	Path             string   `json:"path"`
 	ProjectAlias     string   `json:"project_alias"`
@@ -29,12 +33,13 @@ type Document struct {
 type Option func(*Document)
 
 func New(path, projectAlias, title string, opts ...Option) *Document {
+	now := time.Now().UTC().Format(TimestampLayout)
 	doc := &Document{
 		Path:         path,
 		ProjectAlias: projectAlias,
 		Title:        title,
-		CreatedAt:    time.Now().Format(time.RFC3339),
-		UpdatedAt:    time.Now().Format(time.RFC3339),
+		CreatedAt:    now,
+		UpdatedAt:    now,
 		DeletedAt:    "",
 	}
 
@@ -109,6 +114,10 @@ func Validate(d *Document) error {
 
 	if d.ModificationTime < 0 {
 		return fmt.Errorf("mtime_ns must be non-negative")
+	}
+
+	if d.CreatedAt == "" || d.UpdatedAt == "" {
+		return fmt.Errorf("created_at and updated_at are required")
 	}
 
 	return nil
