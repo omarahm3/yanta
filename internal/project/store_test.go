@@ -1076,58 +1076,55 @@ func TestStore_ContextCancellation(t *testing.T) {
 }
 
 func TestStore_TransactionIsolation(t *testing.T) {
-	t.Skip("Skipping due to SQLite WAL transaction goroutine leak - test causes hang")
-
 	store, cleanup := setupStoreTest(t)
 	defer cleanup()
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	// Create a project
 	project, err := New("Isolation Test Project", "isolation-test", "2024-01-01", "2024-12-31")
-	require.NoError(t, err, "Failed to create project for isolation test")
-
+	require.NoError(t, err)
 	created, err := store.Create(ctx, project)
-	require.NoError(t, err, "Failed to create project for isolation test")
+	require.NoError(t, err)
 
-	// Start a transaction and update the project
-	db := store.db
-	tx1, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err, "Failed to begin transaction 1")
+	updated := func(name, alias string) *Project {
+		p, err := New(name, alias, "2024-02-01", "2024-11-30")
+		require.NoError(t, err)
+		p.ID = created.ID
+		return p
+	}
+
+	tx1, err := store.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
 	defer tx1.Rollback()
 
-	updatedProject, err := New("Updated in Transaction", "updated-in-tx", "2024-02-01", "2024-11-30")
-	require.NoError(t, err, "Failed to create updated project")
-	updatedProject.ID = created.ID
+	_, err = store.UpdateTx(ctx, tx1, updated("Updated in Transaction", "updated-in-tx"))
+	require.NoError(t, err)
 
-	_, err = store.UpdateTx(ctx, tx1, updatedProject)
-	require.NoError(t, err, "UpdateTx() failed")
+	inTx, err := store.GetByIDTx(ctx, tx1, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Updated in Transaction", inTx.Name, "tx must see its own uncommitted write")
 
-	// In another transaction, try to read the project (should see old data)
-	tx2, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err, "Failed to begin transaction 2")
+	waitCtx, waitCancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer waitCancel()
+	_, err = store.db.BeginTx(waitCtx, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "single connection must block a second tx while tx1 is open")
+
+	require.NoError(t, tx1.Rollback())
+	retrieved, err := store.GetByID(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Isolation Test Project", retrieved.Name, "rollback must discard the update")
+
+	tx2, err := store.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
 	defer tx2.Rollback()
+	_, err = store.UpdateTx(ctx, tx2, updated("Committed Update", "committed-update"))
+	require.NoError(t, err)
+	require.NoError(t, tx2.Commit())
 
-	// Create a temporary store with tx2 for reading
-	tempStore := &Store{db: db}
-
-	// This should still see the old data because tx1 hasn't committed
-	retrieved, err := tempStore.GetByID(ctx, created.ID)
-	require.NoError(t, err, "GetByID() failed")
-	assert.Equal(t, "Isolation Test Project", retrieved.Name, "Should see old data before commit")
-
-	// Commit tx1
-	err = tx1.Commit()
-	require.NoError(t, err, "Failed to commit transaction 1")
-
-	// Now tx2 should still see old data (read committed isolation)
-	retrieved, err = tempStore.GetByID(ctx, created.ID)
-	require.NoError(t, err, "GetByID() failed")
-	assert.Equal(t, "Updated in Transaction", retrieved.Name, "Should see updated data after commit")
-
-	// Commit tx2
-	err = tx2.Commit()
-	require.NoError(t, err, "Failed to commit transaction 2")
+	retrieved, err = store.GetByID(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Committed Update", retrieved.Name, "commit must persist the update")
 }
 
 // Helper functions for test data

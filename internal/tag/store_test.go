@@ -1080,49 +1080,43 @@ func TestStore_ContextCancellation(t *testing.T) {
 }
 
 func TestStore_TransactionIsolation(t *testing.T) {
-	t.Skip("Skipping due to SQLite WAL transaction goroutine leak - test causes hang")
-
 	store, cleanup := setupStoreTest(t)
 	defer cleanup()
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	tag, err := New("isolation-test-tag")
 	require.NoError(t, err)
 	created, err := store.Create(ctx, tag)
-	require.NoError(t, err, "Failed to create tag for isolation test")
+	require.NoError(t, err)
 
-	db := store.db
-	tx1, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err, "Failed to begin transaction 1")
+	tx1, err := store.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
 	defer tx1.Rollback()
 
-	err = store.SoftDeleteTx(ctx, tx1, created.Name)
-	require.NoError(t, err, "SoftDeleteTx() failed")
+	require.NoError(t, store.SoftDeleteTx(ctx, tx1, created.Name))
+	_, err = store.GetByNameTx(ctx, tx1, created.Name)
+	assert.Error(t, err, "tx must see its own uncommitted soft delete")
 
-	tx2, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err, "Failed to begin transaction 2")
+	waitCtx, waitCancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer waitCancel()
+	_, err = store.db.BeginTx(waitCtx, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "single connection must block a second tx while tx1 is open")
+
+	require.NoError(t, tx1.Rollback())
+	retrieved, err := store.GetByName(ctx, created.Name)
+	require.NoError(t, err, "rollback must discard the soft delete")
+	assert.Equal(t, "isolation-test-tag", retrieved.Name)
+
+	tx2, err := store.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
 	defer tx2.Rollback()
+	require.NoError(t, store.SoftDeleteTx(ctx, tx2, created.Name))
+	require.NoError(t, tx2.Commit())
 
-	tempStore := &Store{db: db}
-
-	retrieved, err := tempStore.GetByName(ctx, created.Name)
-	require.NoError(t, err, "GetByName() failed")
-	assert.Equal(
-		t,
-		"isolation-test-tag",
-		retrieved.Name,
-		"Should see tag before soft delete commit",
-	)
-
-	err = tx1.Commit()
-	require.NoError(t, err, "Failed to commit transaction 1")
-
-	retrieved, err = tempStore.GetByName(ctx, created.Name)
-	assert.Error(t, err, "Should not find soft deleted tag after commit")
-
-	err = tx2.Commit()
-	require.NoError(t, err, "Failed to commit transaction 2")
+	_, err = store.GetByName(ctx, created.Name)
+	assert.Error(t, err, "commit must persist the soft delete")
 }
 
 func TestStore_NewStore(t *testing.T) {
