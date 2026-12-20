@@ -1,11 +1,15 @@
 package export
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"yanta/internal/asset"
 	"yanta/internal/document"
 
 	"github.com/stretchr/testify/assert"
@@ -216,39 +220,18 @@ func TestRenderer_RenderBlock_Quote(t *testing.T) {
 
 func TestRenderer_RenderBlock_Image(t *testing.T) {
 	renderer, _, vault := setupRendererTest(t)
-
-	// Create assets directory and test image
-	assetsDir := vault.AssetsPath("@test")
-	err := os.MkdirAll(assetsDir, 0755)
-	require.NoError(t, err)
-
-	imagePath := filepath.Join(assetsDir, "test.png")
-	pngData := []byte{
-		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-		0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-		0xDE,
-		0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54,
-		0x08, 0x99, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00,
-		0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB4,
-		0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
-		0xAE, 0x42, 0x60, 0x82,
-	}
-	err = os.WriteFile(imagePath, pngData, 0644)
-	require.NoError(t, err)
+	hash := writeTestAsset(t, vault, testPNG(t), ".png")
 
 	block := document.BlockNoteBlock{
 		ID:   "img1",
 		Type: "image",
 		Props: map[string]any{
-			"url":     "/assets/@test/test.png",
+			"url":     "/assets/@test/" + hash + ".png",
 			"caption": "Test Image",
 		},
 	}
 
-	err = renderer.RenderBlock(block)
-	require.NoError(t, err)
+	require.NoError(t, renderer.RenderBlock(block))
 }
 
 func TestRenderer_RenderBlock_Image_EmptyProps(t *testing.T) {
@@ -595,49 +578,47 @@ func TestRenderer_ExtractTextFromBlock(t *testing.T) {
 	assert.Equal(t, "Test text", result)
 }
 
-func TestRenderer_ResolveImagePath(t *testing.T) {
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))))
+	return buf.Bytes()
+}
+
+func writeTestAsset(t *testing.T, vault *mockVaultProvider, data []byte, ext string) string {
+	t.Helper()
+	dir := vault.AssetsPath("@test")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	hash := asset.ComputeHash(data)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, hash+ext), data, 0644))
+	return hash
+}
+
+func TestRenderer_ReadImage(t *testing.T) {
 	renderer, _, vault := setupRendererTest(t)
+	data := testPNG(t)
+	hash := writeTestAsset(t, vault, data, ".png")
 
-	tests := []struct {
-		name        string
-		url         string
-		expectError bool
-		expectPath  string
-	}{
-		{
-			name:        "valid asset URL",
-			url:         "/assets/@test/image.png",
-			expectError: false,
-			expectPath:  filepath.Join(vault.AssetsPath("@test"), "image.png"),
-		},
-		{
-			name:        "invalid format - no assets prefix",
-			url:         "/images/test.png",
-			expectError: true,
-		},
-		{
-			name:        "invalid format - too few parts",
-			url:         "/assets/test.png",
-			expectError: true,
-		},
-		{
-			name:        "valid with leading/trailing slashes",
-			url:         "///assets/@test/image.jpg///",
-			expectError: false,
-			expectPath:  filepath.Join(vault.AssetsPath("@test"), "image.jpg"),
-		},
-	}
+	tampered := []byte("not the original bytes")
+	tamperedHash := asset.ComputeHash([]byte("original bytes"))
+	require.NoError(t, os.WriteFile(filepath.Join(vault.AssetsPath("@test"), tamperedHash+".png"), tampered, 0644))
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path, err := renderer.resolveImagePath(tt.url)
+	gotHash, gotExt, gotData, err := renderer.readImage("/assets/@test/" + hash + ".png")
+	require.NoError(t, err)
+	assert.Equal(t, hash, gotHash)
+	assert.Equal(t, ".png", gotExt)
+	assert.Equal(t, data, gotData)
 
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tt.expectPath, path)
-			}
+	for name, url := range map[string]string{
+		"backslash traversal filename": `/assets/@test/..\..\secret.png`,
+		"traversal alias":              `/assets/@x\..\..\/` + hash + ".png",
+		"empty alias":                  "/assets//" + hash + ".png",
+		"no assets prefix":             "/images/x.png",
+		"hash mismatch":                "/assets/@test/" + tamperedHash + ".png",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, err := renderer.readImage(url)
+			assert.Error(t, err)
 		})
 	}
 }
@@ -670,4 +651,33 @@ func TestRenderer_RenderBlock_EmptyContent(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestRenderer_ExportSurvivesWebpAndUnicode(t *testing.T) {
+	renderer, pdf, vault := setupRendererTest(t)
+	hash := writeTestAsset(t, vault, []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), ".webp")
+
+	blocks := []document.BlockNoteBlock{
+		{
+			ID:    "img",
+			Type:  "image",
+			Props: map[string]any{"url": "/assets/@test/" + hash + ".webp"},
+		},
+		{
+			ID:      "p",
+			Type:    "paragraph",
+			Content: mustMarshalContent([]document.BlockNoteContent{{Type: "text", Text: "héllo 日本語 ☐"}}),
+		},
+	}
+	require.NoError(t, renderer.RenderBlocks(blocks))
+
+	pdf.GetFpdf().SetCompression(false)
+	out := filepath.Join(t.TempDir(), "out.pdf")
+	require.NoError(t, pdf.SaveToFile(out))
+
+	raw, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.NotEmpty(t, raw)
+	assert.True(t, bytes.Contains(raw, []byte{0x00, 'h', 0x00, 0xE9}), "expected UTF-16BE 'hé' in the PDF")
+	assert.True(t, bytes.Contains(raw, []byte{0x26, 0x10}), "expected UTF-16BE ☐ in the PDF")
 }
