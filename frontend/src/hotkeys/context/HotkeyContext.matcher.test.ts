@@ -61,4 +61,21 @@ describe("createHotkeyMatcher", () => {
 		expect(trigger(m, { key: " " })).toBe(true);
 		expect(trigger(m, { key: "a" })).toBe(false);
 	});
+
+	it("falls back to event.code for Option/composed characters", () => {
+		const m = createHotkeyMatcher("alt+h");
+		expect(trigger(m, { key: "˙", code: "KeyH", altKey: true })).toBe(true);
+		expect(trigger(m, { key: "Dead", code: "KeyH", altKey: true })).toBe(true);
+		expect(trigger(m, { key: "'", code: "KeyH", altKey: true })).toBe(false);
+
+		expect(trigger(createHotkeyMatcher("ctrl+q"), { key: "'", code: "KeyQ", ctrlKey: true })).toBe(
+			false,
+		);
+		expect(trigger(createHotkeyMatcher("alt+1"), { key: "¡", code: "Digit1", altKey: true })).toBe(
+			true,
+		);
+		expect(
+			trigger(createHotkeyMatcher("mod+\\"), { key: "«", code: "Backslash", ctrlKey: true }),
+		).toBe(true);
+	});
 });
