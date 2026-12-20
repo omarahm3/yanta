@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConflictBanner } from "../ConflictBanner";
 
@@ -12,5 +12,23 @@ describe("ConflictBanner", () => {
 		expect(alert.className).toContain("text-yellow");
 		expect(alert.className).not.toContain("warning");
 		expect(alert.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+	});
+
+	it("offers only Recreate when the file was deleted outside the app", () => {
+		const onRecreate = vi.fn();
+		render(
+			<ConflictBanner
+				deleted
+				onRecreate={onRecreate}
+				onKeepMine={vi.fn()}
+				onReloadFromDisk={vi.fn()}
+			/>,
+		);
+
+		expect(screen.getByRole("alert")).toHaveTextContent("This document was deleted outside the app.");
+		expect(screen.queryByRole("button", { name: "Keep Mine" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Recreate" }));
+		expect(onRecreate).toHaveBeenCalledTimes(1);
 	});
 });

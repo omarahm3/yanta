@@ -60,6 +60,8 @@ export interface DocumentContentProps {
 	hasConflict?: boolean;
 	onReloadFromDisk?: () => void;
 	onKeepMine?: () => void;
+	isDeletedOnDisk?: boolean;
+	onRecreate?: () => void;
 	/** Ref to the find bar for external refocus/seed control. */
 	findBarRef?: React.RefObject<{ setQuery: (q: string) => void; focusInput: () => void } | null>;
 	/** Whether the document outline panel is open. */
@@ -127,6 +129,8 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 		hasConflict = false,
 		onReloadFromDisk,
 		onKeepMine,
+		isDeletedOnDisk = false,
+		onRecreate,
 		findBarRef: externalFindBarRef,
 		isOutlineOpen = false,
 		onCloseOutline,
@@ -228,7 +232,12 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 							</div>
 						)}
 						{hasConflict && (
-							<ConflictBanner onKeepMine={onKeepMine} onReloadFromDisk={onReloadFromDisk} />
+							<ConflictBanner
+								onKeepMine={onKeepMine}
+								onReloadFromDisk={onReloadFromDisk}
+								deleted={isDeletedOnDisk}
+								onRecreate={onRecreate}
+							/>
 						)}
 						<DocumentEditorForm
 							title={documentTitle ?? ""}

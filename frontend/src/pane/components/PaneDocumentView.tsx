@@ -195,6 +195,8 @@ export const PaneDocumentView: React.FC<PaneDocumentViewProps> = React.memo(
 					<ConflictBanner
 						onKeepMine={controller.onKeepMine}
 						onReloadFromDisk={controller.onReloadFromDisk}
+						deleted={controller.isDeletedOnDisk}
+						onRecreate={controller.onRecreate}
 						compact
 					/>
 				)}

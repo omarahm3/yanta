@@ -115,6 +115,9 @@ type SaveRequest struct {
 	Assets       map[string]string
 	Tags         []string
 	ExpectedHash string
+	// Recreate writes Path back after the file was deleted outside the app,
+	// keeping the same path so open panes, recents and links stay valid.
+	Recreate bool
 }
 
 var ErrConflict = errors.New("ERR_CONFLICT: document was modified externally")
@@ -142,6 +145,10 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 
 	isNew := req.Path == ""
 	var docPath string
+
+	if isNew && req.Recreate {
+		return "", errors.New("recreate requires a path")
+	}
 
 	if isNew {
 		docID := strings.ReplaceAll(uuid.New().String(), "-", "")[:12]
@@ -171,9 +178,23 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		return "", fmt.Errorf("unsupported document kind: %q", kind)
 	}
 
+	if req.Recreate {
+		if !strings.HasPrefix(docPath, path.Join("projects", req.ProjectAlias)+"/") || !IsDocumentFileName(path.Base(docPath)) {
+			return "", fmt.Errorf("recreate path %q is not a document in project %q", docPath, req.ProjectAlias)
+		}
+		exists, err := s.fm.FileExists(docPath)
+		if err != nil {
+			return "", fmt.Errorf("checking recreate target: %w", err)
+		}
+		if exists {
+			return "", fmt.Errorf("recreate target exists: %s", docPath)
+		}
+	}
+	creating := isNew || req.Recreate
+
 	var existing *DocumentFile
 	var oldRaw []byte
-	if !isNew {
+	if !creating {
 		var err error
 		existing, oldRaw, err = s.fm.ReadFileRaw(docPath)
 		if err != nil {
@@ -220,7 +241,7 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 	// exact previous content instead of destroying an existing document (files
 	// are the source of truth; an index error is transient).
 	var docAbsPath string
-	if !isNew {
+	if !creating {
 		var err error
 		docAbsPath, err = s.vault.DocumentPath(docPath)
 		if err != nil {
@@ -237,7 +258,7 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 
 	if err := s.indexer.IndexDocumentFile(ctx, docPath, docFile); err != nil {
 		logger.WithError(err).WithField("path", docPath).Error("failed to index document")
-		if isNew {
+		if creating {
 			_ = s.fm.DeleteFile(docPath)
 		} else {
 			if rerr := vault.WriteFileAtomic(docAbsPath, oldRaw, 0o600); rerr != nil {
@@ -254,7 +275,7 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		projectID = proj.ID
 	}
 
-	if isNew {
+	if creating {
 		s.emitEvent(events.EntryCreated, events.EntryCreatedData{
 			Path:      docPath,
 			ProjectID: projectID,

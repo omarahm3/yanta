@@ -36,6 +36,7 @@ export async function saveDocument(request: SaveDocumentRequest): Promise<string
 		Assets: request.assets || {},
 		Tags: request.tags,
 		ExpectedHash: request.expectedHash || "",
+		Recreate: request.recreate === true,
 	});
 
 	return await Save(backendRequest);

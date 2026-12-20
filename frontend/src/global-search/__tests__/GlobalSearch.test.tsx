@@ -84,6 +84,7 @@ vi.mock("../../../bindings/yanta/internal/document/service", () => ({
 			path: "projects/@api/doc-recent.json",
 			project_alias: "@api",
 			title: "Recent Doc",
+			kind: "document",
 			created_at: "2026-07-01",
 			updated_at: "2026-07-01",
 			deleted_at: "",

@@ -50,6 +50,10 @@ export interface DocumentControllerResult {
 	onReloadFromDisk: () => void;
 	/** Dismiss the conflict banner and keep the current editor content. */
 	onKeepMine: () => void;
+	/** True when the conflict is the file having been deleted outside the app. */
+	isDeletedOnDisk: boolean;
+	/** Write the editor content back to the deleted file's path. */
+	onRecreate: () => void;
 }
 
 export function useDocumentController({
@@ -109,6 +113,7 @@ export function useDocumentController({
 	});
 
 	const [hasConflict, setHasConflict] = useState(false);
+	const [isDeletedOnDisk, setIsDeletedOnDisk] = useState(false);
 
 	const { handleEditorReady } = useDocumentEditor();
 	const { addRecentDocument } = useRecentDocuments();
@@ -214,6 +219,7 @@ export function useDocumentController({
 		setIsRestoring(false);
 		setIsEditorReady(false);
 		setHasConflict(false);
+		setIsDeletedOnDisk(false);
 		lastAddedPathRef.current = null;
 	}, [documentPath]);
 
@@ -505,9 +511,10 @@ export function useDocumentController({
 		});
 
 		const unsubscribeExternalChange = Events.On("yanta/entry/external-change", (ev) => {
-			const data = ev.data as { path?: string };
+			const data = ev.data as { path?: string; deleted?: boolean };
 			if (data?.path === documentPath) {
 				setHasConflict(true);
+				setIsDeletedOnDisk(data.deleted === true);
 			}
 		});
 
@@ -540,6 +547,32 @@ export function useDocumentController({
 		await refreshHash();
 		setHasConflict(false);
 	}, [refreshHash]);
+
+	const documentProjectAlias = data?.projectAlias;
+	const handleRecreate = useCallback(async () => {
+		try {
+			if (!documentPath || !documentProjectAlias) {
+				throw new Error("Cannot recreate a document without a path and project");
+			}
+			await DocumentServiceWrapper.save({
+				path: documentPath,
+				recreate: true,
+				projectAlias: documentProjectAlias,
+				title: formData.title,
+				blocks: formData.blocks,
+				tags: formData.tags,
+				kind: formData.kind,
+				scene: formData.scene,
+				assets: formData.assets,
+			});
+			await refreshHash();
+			setIsDeletedOnDisk(false);
+			setHasConflict(false);
+		} catch (err) {
+			BackendLogger.error("Failed to recreate deleted document:", err);
+			error("Failed to recreate document");
+		}
+	}, [documentPath, documentProjectAlias, formData, refreshHash, error]);
 
 	const sidebarSections = useSidebarSections({
 		currentPage: "document",
@@ -579,6 +612,8 @@ export function useDocumentController({
 		hasConflict,
 		onReloadFromDisk: handleReloadFromDisk,
 		onKeepMine: handleKeepMine,
+		isDeletedOnDisk,
+		onRecreate: handleRecreate,
 		findBarRef,
 		isOutlineOpen,
 		onCloseOutline: () => setOutlineOpen(false),
@@ -597,5 +632,7 @@ export function useDocumentController({
 		hasConflict,
 		onReloadFromDisk: handleReloadFromDisk,
 		onKeepMine: handleKeepMine,
+		isDeletedOnDisk,
+		onRecreate: handleRecreate,
 	};
 }

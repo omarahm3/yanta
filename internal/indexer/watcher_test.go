@@ -13,14 +13,23 @@ import (
 	"yanta/internal/document"
 	"yanta/internal/vault"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 type mockIndexer struct {
-	indexed []string
-	removed []string
-	mu      sync.Mutex
+	indexed  []string
+	removed  []string
+	journals []string
+	mu       sync.Mutex
+}
+
+func (m *mockIndexer) ReindexJournalDate(ctx context.Context, projectAlias, date string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journals = append(m.journals, projectAlias+"/"+date)
+	return nil
 }
 
 func (m *mockIndexer) IndexDocument(ctx context.Context, path string) error {
@@ -447,4 +456,57 @@ func TestWatcher_ExternalChange_AfterSelfWrite(t *testing.T) {
 	defer mockIdx.mu.Unlock()
 
 	assert.Contains(t, mockIdx.indexed, docPath, "external change after a self-write should be indexed")
+}
+
+func TestWatcher_SkipsAssetsDirectories(t *testing.T) {
+	v := createTestVault(t)
+	createFileInVault(t, v, "@test-project", "assets/image.png", "binary data")
+
+	watcher, err := NewWatcher(v, &mockIndexer{}, WithDebounceWindow(20*time.Millisecond))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	require.NoError(t, watcher.Start(ctx))
+	defer watcher.Stop()
+
+	require.NoError(t, os.MkdirAll(filepath.Join(v.ProjectPath("@new"), "assets"), 0755))
+	time.Sleep(200 * time.Millisecond)
+
+	watched := watcher.watcher.WatchList()
+	assert.Contains(t, watched, v.ProjectPath("@test-project"))
+	assert.Contains(t, watched, v.ProjectPath("@new"))
+	for _, p := range watched {
+		assert.NotEqual(t, "assets", filepath.Base(p), "assets directory %s must not be watched", p)
+	}
+}
+
+func TestWatcher_ExecuteIndexing_RoutesJournalAndSkipsNonDocs(t *testing.T) {
+	v := createTestVault(t)
+	mockIdx := &mockIndexer{}
+	w, err := NewWatcher(v, mockIdx)
+	require.NoError(t, err)
+
+	w.executeIndexing("projects/@p/journal/2026-12-20.json", fsnotify.Write)
+
+	mockIdx.mu.Lock()
+	assert.Equal(t, []string{"@p/2026-12-20"}, mockIdx.journals)
+	assert.Empty(t, mockIdx.indexed)
+	mockIdx.mu.Unlock()
+
+	assert.False(t, isDocumentFile("projects/@p/.project.json"))
+	assert.False(t, isDocumentFile("projects/@p/.tmp-doc-1.json"))
+	assert.False(t, isDocumentFile("projects/@p/journal/2026-12-20.json"))
+	assert.True(t, isDocumentFile("projects/@p/doc-x.json"))
+	assert.True(t, isJournalFile("projects/@p/journal/2026-12-20.json"))
+	assert.False(t, isJournalFile("projects/@p/journal/2026-12-20.json.tmp"))
+	assert.False(t, isJournalFile("projects/@p/journal/notes.json"))
+
+	docPath := createDocumentInVault(t, v, "@proj", "Doc")
+	failing, err := NewWatcher(v, &failingIndexer{mockIndexer: &mockIndexer{}})
+	require.NoError(t, err)
+	failing.executeIndexing(docPath, fsnotify.Write)
+	assert.False(t, failing.isReconciled(docPath, documentContentHash(t, v, docPath)),
+		"a failed IndexDocument must not mark the file reconciled")
 }

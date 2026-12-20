@@ -13,6 +13,7 @@ import (
 
 	"yanta/internal/document"
 	"yanta/internal/events"
+	"yanta/internal/journal"
 	"yanta/internal/vault"
 
 	"github.com/fsnotify/fsnotify"
@@ -23,6 +24,7 @@ type DocumentIndexer interface {
 	RemoveDocument(ctx context.Context, path string) error
 	RemoveDocumentCompletely(ctx context.Context, path string) error
 	ClearIndex(ctx context.Context) error
+	ReindexJournalDate(ctx context.Context, projectAlias, date string) error
 }
 
 type Watcher struct {
@@ -30,9 +32,11 @@ type Watcher struct {
 	indexer DocumentIndexer
 	watcher *fsnotify.Watcher
 
-	debounce       map[string]*time.Timer
+	pendingOps     map[string]fsnotify.Op
+	flushTimer     *time.Timer
 	debounceMu     sync.Mutex
 	debounceWindow time.Duration
+	flushMu        sync.Mutex
 
 	eventBus *events.EventBus
 
@@ -81,7 +85,7 @@ func NewWatcher(
 		indexer:          indexer,
 		watcher:          fsWatcher,
 		fileReader:       document.NewFileReader(vault),
-		debounce:         make(map[string]*time.Timer),
+		pendingOps:       make(map[string]fsnotify.Op),
 		debounceWindow:   500 * time.Millisecond,
 		reconciledHashes: make(map[string]string),
 		errors:           make(chan error, 10),
@@ -115,6 +119,9 @@ func (w *Watcher) addRecursive(root string) error {
 		}
 
 		if info.IsDir() {
+			if info.Name() == "assets" {
+				return filepath.SkipDir
+			}
 			if err := w.watcher.Add(path); err != nil {
 				return fmt.Errorf("adding directory %s: %w", path, err)
 			}
@@ -158,7 +165,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 		}
 	}
 
-	if !isDocumentFile(event.Name) {
+	if !isDocumentFile(event.Name) && !isJournalFile(event.Name) {
 		return
 	}
 
@@ -181,9 +188,12 @@ func (w *Watcher) watchNewDir(root string) error {
 			return err
 		}
 		if d.IsDir() {
+			if d.Name() == "assets" {
+				return filepath.SkipDir
+			}
 			return w.watcher.Add(path)
 		}
-		if !isDocumentFile(path) {
+		if !isDocumentFile(path) && !isJournalFile(path) {
 			return nil
 		}
 		relPath, err := w.vault.RelativePath(path)
@@ -200,81 +210,107 @@ func (w *Watcher) watchNewDir(root string) error {
 }
 
 func isDocumentFile(path string) bool {
-	slashPath := filepath.ToSlash(path)
-	return filepath.Ext(path) == ".json" &&
-		strings.Contains(slashPath, "projects/") &&
-		!strings.Contains(slashPath, "/assets/")
+	return strings.Contains(filepath.ToSlash(path), "projects/") && document.IsDocumentFileName(filepath.Base(path))
+}
+
+func isJournalFile(path string) bool {
+	return filepath.Base(filepath.Dir(path)) == "journal" &&
+		filepath.Ext(path) == ".json" &&
+		journal.ValidateDate(strings.TrimSuffix(filepath.Base(path), ".json")) == nil
 }
 
 func (w *Watcher) scheduleIndexing(relPath string, op fsnotify.Op) {
 	w.debounceMu.Lock()
 	defer w.debounceMu.Unlock()
 
-	if timer, exists := w.debounce[relPath]; exists {
-		timer.Stop()
+	w.pendingOps[relPath] |= op
+	if w.flushTimer != nil {
+		w.flushTimer.Stop()
 	}
-
-	var timer *time.Timer
-	timer = time.AfterFunc(w.debounceWindow, func() {
-		w.executeIndexing(relPath, op)
-
-		w.debounceMu.Lock()
-		// Only remove ourselves if we are still the registered timer: a newer
-		// timer installed while executeIndexing ran must not be dropped, or it
-		// becomes unstoppable and fires unsuppressed.
-		if w.debounce[relPath] == timer {
-			delete(w.debounce, relPath)
-		}
-		w.debounceMu.Unlock()
-	})
-	w.debounce[relPath] = timer
+	// ponytail: trailing debounce only; add a max-wait if continuous sync streams delay indexing
+	w.flushTimer = time.AfterFunc(w.debounceWindow, w.flush)
 }
 
+func (w *Watcher) flush() {
+	w.flushMu.Lock()
+	defer w.flushMu.Unlock()
+
+	w.debounceMu.Lock()
+	pending := w.pendingOps
+	w.pendingOps = make(map[string]fsnotify.Op)
+	w.debounceMu.Unlock()
+
+	for relPath, op := range pending {
+		w.executeIndexing(relPath, op)
+	}
+}
+
+// executeIndexing dispatches on whether the file still exists rather than on
+// op order, so coalesced sequences like Write+Remove or Remove+Create (atomic
+// replace) resolve to the file's final state.
 func (w *Watcher) executeIndexing(relPath string, op fsnotify.Op) {
+	if op == 0 || op == fsnotify.Chmod {
+		return
+	}
 	ctx := context.Background()
 
-	switch {
-	case op&fsnotify.Create == fsnotify.Create,
-		op&fsnotify.Write == fsnotify.Write:
-		// Compare the on-disk content against the last version the app reconciled.
-		// If they match, this write was made by the app itself (Save already indexed
-		// it), so skip re-indexing and don't report a phantom external change. This
-		// is timing-independent: it reads the actual file state rather than relying
-		// on a suppression flag that may have expired by the time this runs.
-		diskHash, ok := w.diskContentHash(relPath)
-		if ok && w.isReconciled(relPath, diskHash) {
+	if isJournalPath(relPath) {
+		alias, date := parseJournalPath(relPath)
+		if err := w.indexer.ReindexJournalDate(ctx, alias, date); err != nil {
+			w.handleError(fmt.Errorf("reindexing journal %s: %w", relPath, err))
+		}
+		return
+	}
+
+	absPath, err := w.vault.DocumentPath(relPath)
+	if err != nil {
+		w.handleError(fmt.Errorf("resolving %s: %w", relPath, err))
+		return
+	}
+
+	if _, err := os.Stat(absPath); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			w.handleError(fmt.Errorf("checking %s: %w", relPath, err))
 			return
 		}
-
-		if err := w.indexer.IndexDocument(ctx, relPath); err != nil {
-			w.handleError(fmt.Errorf("indexing %s: %w", relPath, err))
-		}
-		// Record what we just reconciled so a duplicate event for the same content
-		// (or a later app write) is recognized and not reported again.
-		if ok {
-			w.setReconciled(relPath, diskHash)
-		}
-		if w.eventBus != nil {
-			w.eventBus.Emit(events.EntryExternalChange, events.EntryExternalChangeData{
-				Path: relPath,
-			})
-		}
-
-	case op&fsnotify.Remove == fsnotify.Remove:
 		w.forgetReconciled(relPath)
 		if err := w.indexer.RemoveDocumentCompletely(ctx, relPath); err != nil {
 			if !strings.Contains(err.Error(), "not found") {
 				w.handleError(fmt.Errorf("removing %s: %w", relPath, err))
 			}
 		}
-
-	case op&fsnotify.Rename == fsnotify.Rename:
-		w.forgetReconciled(relPath)
-		if err := w.indexer.RemoveDocumentCompletely(ctx, relPath); err != nil {
-			if !strings.Contains(err.Error(), "not found") {
-				w.handleError(fmt.Errorf("removing renamed %s: %w", relPath, err))
-			}
+		if w.eventBus != nil {
+			w.eventBus.Emit(events.EntryExternalChange, events.EntryExternalChangeData{
+				Path:    relPath,
+				Deleted: true,
+			})
 		}
+		return
+	}
+
+	// Compare the on-disk content against the last version the app reconciled.
+	// If they match, this write was made by the app itself (Save already indexed
+	// it), so skip re-indexing and don't report a phantom external change. This
+	// is timing-independent: it reads the actual file state rather than relying
+	// on a suppression flag that may have expired by the time this runs.
+	diskHash, ok := w.diskContentHash(relPath)
+	if ok && w.isReconciled(relPath, diskHash) {
+		return
+	}
+
+	if err := w.indexer.IndexDocument(ctx, relPath); err != nil {
+		w.handleError(fmt.Errorf("indexing %s: %w", relPath, err))
+		return
+	}
+	// Record what we just reconciled so a duplicate event for the same content
+	// (or a later app write) is recognized and not reported again.
+	if ok {
+		w.setReconciled(relPath, diskHash)
+	}
+	if w.eventBus != nil {
+		w.eventBus.Emit(events.EntryExternalChange, events.EntryExternalChangeData{
+			Path: relPath,
+		})
 	}
 }
 
@@ -286,10 +322,11 @@ func (w *Watcher) Stop() error {
 	<-w.done
 
 	w.debounceMu.Lock()
-	for _, timer := range w.debounce {
-		timer.Stop()
+	if w.flushTimer != nil {
+		w.flushTimer.Stop()
+		w.flushTimer = nil
 	}
-	w.debounce = make(map[string]*time.Timer)
+	w.pendingOps = make(map[string]fsnotify.Op)
 	w.debounceMu.Unlock()
 
 	if err := w.watcher.Close(); err != nil {

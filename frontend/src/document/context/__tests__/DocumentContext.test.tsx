@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { Events } from "@wailsio/runtime";
 import type React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TIMEOUTS } from "../../../config/timeouts";
 import { DocumentProvider, useDocumentContext } from "../DocumentContext";
 
 const listByProject = vi.fn(
@@ -169,5 +171,39 @@ describe("DocumentContext load failure", () => {
 		});
 		expect(result.current.documents).toEqual([]);
 		expect(result.current.error).toBe("list failed");
+	});
+});
+
+describe("DocumentContext external-change refresh", () => {
+	beforeEach(() => {
+		listByProject.mockReset();
+		listByProject.mockImplementation(() => Promise.resolve([]));
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("coalesces a burst of external-change events into one refresh", async () => {
+		const { result } = renderHook(() => useDocumentContext(), { wrapper });
+		await act(async () => {
+			await result.current.loadDocuments("proj", false);
+		});
+
+		const calls = vi.mocked(Events.On).mock.calls as unknown as [string, () => void][];
+		const handler = calls.filter(([name]) => name === "yanta/entry/external-change").at(-1)?.[1];
+		if (!handler) throw new Error("external-change listener not registered");
+
+		vi.useFakeTimers();
+		listByProject.mockClear();
+		act(() => {
+			for (let i = 0; i < 100; i++) handler();
+		});
+		expect(listByProject).not.toHaveBeenCalled();
+
+		await act(async () => {
+			vi.advanceTimersByTime(TIMEOUTS.externalChangeRefreshDebounceMs);
+		});
+		expect(listByProject).toHaveBeenCalledTimes(1);
 	});
 });

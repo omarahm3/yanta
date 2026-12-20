@@ -5,11 +5,13 @@ import { Button } from "../../shared/ui";
 export interface ConflictBannerProps {
 	onKeepMine?: () => void;
 	onReloadFromDisk?: () => void;
+	deleted?: boolean;
+	onRecreate?: () => void;
 	compact?: boolean;
 }
 
 export const ConflictBanner: React.FC<ConflictBannerProps> = React.memo(
-	({ onKeepMine, onReloadFromDisk, compact = false }) => {
+	({ onKeepMine, onReloadFromDisk, deleted = false, onRecreate, compact = false }) => {
 		const padding = compact ? "px-4 py-2" : "px-6 py-3";
 
 		return (
@@ -20,11 +22,25 @@ export const ConflictBanner: React.FC<ConflictBannerProps> = React.memo(
 				<AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
 				<span className="font-semibold uppercase tracking-widest">External Change</span>
 				<span className="text-text-dim normal-case">
-					{compact ? "Modified outside the app." : "This document was modified outside the app."}{" "}
+					{deleted
+						? "This document was deleted outside the app."
+						: compact
+							? "Modified outside the app."
+							: "This document was modified outside the app."}{" "}
 					Autosave is paused until you choose.
 				</span>
 				<div className="ml-auto flex gap-2">
-					{onKeepMine && (
+					{deleted && onRecreate && (
+						<Button
+							variant="primary"
+							size="sm"
+							onClick={onRecreate}
+							className="text-xs font-semibold uppercase tracking-widest"
+						>
+							Recreate
+						</Button>
+					)}
+					{!deleted && onKeepMine && (
 						<Button
 							variant="ghost"
 							size="sm"
@@ -34,7 +50,7 @@ export const ConflictBanner: React.FC<ConflictBannerProps> = React.memo(
 							Keep Mine
 						</Button>
 					)}
-					{onReloadFromDisk && (
+					{!deleted && onReloadFromDisk && (
 						<Button
 							variant="primary"
 							size="sm"

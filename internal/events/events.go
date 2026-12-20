@@ -46,7 +46,8 @@ type EntryMovedData struct {
 }
 
 type EntryExternalChangeData struct {
-	Path string `json:"path"`
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted,omitempty"`
 }
 
 type ProjectChangedData struct {
@@ -101,5 +102,5 @@ const (
 	EntryMoved          = "yanta/entry/moved"           // payload: {path, newPath, fromProjectId, toProjectId}
 	EntryCountChanged   = "yanta/project/entry-count"   // payload: {projectId, count}
 	VaultReindexed      = "yanta/vault/reindexed"       // payload: {reason}; vault content changed wholesale (sync pull / manual reindex)
-	EntryExternalChange = "yanta/entry/external-change" // payload: {path}; file changed on disk outside the app
+	EntryExternalChange = "yanta/entry/external-change" // payload: {path, deleted?}; file changed or was deleted on disk outside the app
 )
