@@ -1,7 +1,7 @@
 import type MiniSearch from "minisearch";
 import { create } from "zustand";
 import type { IndexDoc } from "../../bindings/yanta/internal/search/models";
-import { ExportIndex } from "../../bindings/yanta/internal/search/service";
+import { ExportDocument, ExportIndex } from "../../bindings/yanta/internal/search/service";
 import type { FinderItem } from "../global-search/types";
 import { BackendLogger } from "../shared/utils/backendLogger";
 import { parseQuery } from "./queryParser";
@@ -18,6 +18,10 @@ interface SearchIndexState {
 	build: () => Promise<void>;
 	/** Debounced full rebuild — used by vault-change event handlers. */
 	scheduleRebuild: () => void;
+	/** Re-export one saved document and add or replace it in the index. */
+	upsertDocument: (path: string) => Promise<void>;
+	/** Drop one deleted document from the index. */
+	removeDocument: (path: string) => void;
 	/** Synchronous, in-memory search returning finder rows (ranked, capped). */
 	search: (query: string) => FinderItem[];
 }
@@ -86,6 +90,38 @@ export const useSearchIndexStore = create<SearchIndexState>((set, get) => ({
 			rebuildTimer = null;
 			void get().build();
 		}, REBUILD_DEBOUNCE_MS);
+	},
+
+	upsertDocument: async (path) => {
+		if (get().status !== "ready") {
+			get().scheduleRebuild();
+			return;
+		}
+		try {
+			const doc = await ExportDocument(path);
+			const { status, index, docsById } = get();
+			// A build started after this save already includes it.
+			if (status !== "ready" || !index) return;
+			if (index.has(doc.id)) index.replace(doc);
+			else index.add(doc);
+			set({ docsById: new Map(docsById).set(doc.id, doc) });
+		} catch (err) {
+			BackendLogger.error("[searchIndex] document update failed:", err);
+			get().scheduleRebuild();
+		}
+	},
+
+	removeDocument: (path) => {
+		const { status, index, docsById } = get();
+		if (status !== "ready" || !index) {
+			get().scheduleRebuild();
+			return;
+		}
+		if (!index.has(path)) return;
+		index.discard(path);
+		const next = new Map(docsById);
+		next.delete(path);
+		set({ docsById: next });
 	},
 
 	search: (query) => {

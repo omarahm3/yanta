@@ -2,9 +2,11 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 	"yanta/internal/events"
 	"yanta/internal/logger"
 )
+
+const maxSearchLimit = 200
 
 type Service struct {
 	db       *sql.DB
@@ -64,7 +68,10 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 		"tags":           tags,
 	}).Debug("extracted filters from query")
 
-	match := query.ToFTS5()
+	match, err := query.ToFTS5()
+	if err != nil {
+		return nil, err
+	}
 	logger.WithField("fts5Match", match).Debug("converted query to FTS5")
 
 	if limit <= 0 {
@@ -72,6 +79,13 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 	}
 	if offset < 0 {
 		offset = 0
+	}
+	if limit > maxSearchLimit {
+		return nil, fmt.Errorf("search limit %d exceeds max %d", limit, maxSearchLimit)
+	}
+	fetch := offset + limit
+	if fetch < offset {
+		return nil, fmt.Errorf("search offset %d with limit %d overflows", offset, limit)
 	}
 
 	hasFTSTerms := match != "" && match != `"*"`
@@ -83,7 +97,7 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 	}
 
 	// Search documents
-	docResults, err := s.searchDocuments(ctx, match, projectAliases, tags, hasFTSTerms)
+	docResults, err := s.searchDocuments(ctx, match, projectAliases, tags, hasFTSTerms, fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +108,7 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 		// Generate journal-specific FTS5 query (uses content column, not title/body)
 		journalMatch := query.ToFTS5Journal()
 		if journalMatch != "" && journalMatch != `"*"` {
-			journalResults, err = s.searchJournals(ctx, journalMatch, projectAliases, tags)
+			journalResults, err = s.searchJournals(ctx, journalMatch, projectAliases, tags, fetch)
 			if err != nil {
 				// Log warning but don't fail the entire search
 				logger.WithError(err).Warn("journal search failed, continuing with document results only")
@@ -104,7 +118,7 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 
 	// Merge results by rank (BM25 score - lower is better)
 	allResults := append(docResults, journalResults...)
-	sortResultsByRank(allResults)
+	slices.SortStableFunc(allResults, func(a, b Result) int { return cmp.Compare(a.rank, b.rank) })
 
 	// Apply pagination to combined results
 	total := len(allResults)
@@ -138,17 +152,14 @@ func (s *Service) Query(ctx context.Context, q string, limit, offset int) ([]Res
 }
 
 // searchDocuments searches the fts_doc table for documents.
-func (s *Service) searchDocuments(ctx context.Context, match string, projectAliases, tags []string, hasFTSTerms bool) ([]Result, error) {
+func (s *Service) searchDocuments(ctx context.Context, match string, projectAliases, tags []string, hasFTSTerms bool, fetch int) ([]Result, error) {
 	var sqlBuilder string
 	var args []any
 	var whereClauses []string
 
 	if hasFTSTerms {
 		sqlBuilder = `
-SELECT d.path, d.title, d.project_alias,
-       bm25(fts_doc) AS rank,
-       snippet(fts_doc, -1, '<mark>', '</mark>', ' … ', 30) AS snippet,
-       d.updated_at
+SELECT fts_doc.rowid AS rid, bm25(fts_doc) AS rank, d.updated_at
   FROM fts_doc
   JOIN doc d ON d.path = fts_doc.path`
 		args = append(args, match)
@@ -176,9 +187,6 @@ SELECT d.path, d.title, d.project_alias,
 	}
 
 	if len(tags) > 0 {
-		sqlBuilder += `
-  JOIN doc_tag dt ON d.path = dt.path`
-
 		placeholders := make([]string, len(tags))
 		for i, tag := range tags {
 			placeholders[i] = "?"
@@ -186,13 +194,29 @@ SELECT d.path, d.title, d.project_alias,
 		}
 		whereClauses = append(
 			whereClauses,
-			fmt.Sprintf("dt.tag IN (%s)", strings.Join(placeholders, ", ")),
+			fmt.Sprintf("EXISTS (SELECT 1 FROM doc_tag dt WHERE dt.path = d.path AND dt.tag IN (%s))", strings.Join(placeholders, ", ")),
 		)
 	}
 
 	sqlBuilder += `
  WHERE ` + strings.Join(whereClauses, " AND ") + `
- ORDER BY rank ASC, d.updated_at DESC`
+ ORDER BY rank ASC, d.updated_at DESC
+ LIMIT ?`
+	args = append(args, fetch)
+
+	// SQLite evaluates snippet() for every row it sorts, so rank and limit first.
+	if hasFTSTerms {
+		sqlBuilder = `
+SELECT d.path, d.title, d.project_alias, top.rank,
+       snippet(fts_doc, -1, '<mark>', '</mark>', ' … ', 30) AS snippet,
+       d.updated_at
+  FROM (` + sqlBuilder + `) top
+  JOIN fts_doc ON fts_doc.rowid = top.rid
+  JOIN doc d ON d.path = fts_doc.path
+ WHERE fts_doc MATCH ?
+ ORDER BY top.rank ASC, top.updated_at DESC`
+		args = append(args, match)
+	}
 
 	logger.WithFields(logrus.Fields{
 		"sql":  sqlBuilder,
@@ -233,16 +257,13 @@ SELECT d.path, d.title, d.project_alias,
 }
 
 // searchJournals searches the fts_journal table for journal entries.
-func (s *Service) searchJournals(ctx context.Context, match string, projectAliases, tags []string) ([]Result, error) {
+func (s *Service) searchJournals(ctx context.Context, match string, projectAliases, tags []string, fetch int) ([]Result, error) {
 	var sqlBuilder string
 	var args []any
 	var whereClauses []string
 
 	sqlBuilder = `
-SELECT project_alias, date, entry_id, content,
-       bm25(fts_journal) AS rank,
-       snippet(fts_journal, 0, '<mark>', '</mark>', ' … ', 30) AS snippet,
-       tags
+SELECT rowid AS rid, bm25(fts_journal) AS rank, date
   FROM fts_journal`
 	args = append(args, match)
 	whereClauses = []string{"fts_journal MATCH ?"}
@@ -271,7 +292,18 @@ SELECT project_alias, date, entry_id, content,
 
 	sqlBuilder += `
  WHERE ` + strings.Join(whereClauses, " AND ") + `
- ORDER BY rank ASC, date DESC`
+ ORDER BY rank ASC, date DESC
+ LIMIT ?`
+	args = append(args, fetch, match)
+
+	sqlBuilder = `
+SELECT fts_journal.project_alias, fts_journal.date, fts_journal.entry_id, fts_journal.content, top.rank,
+       snippet(fts_journal, 0, '<mark>', '</mark>', ' … ', 30) AS snippet,
+       fts_journal.tags
+  FROM (` + sqlBuilder + `) top
+  JOIN fts_journal ON fts_journal.rowid = top.rid
+ WHERE fts_journal MATCH ?
+ ORDER BY top.rank ASC, top.date DESC`
 
 	logger.WithFields(logrus.Fields{
 		"sql":  sqlBuilder,
@@ -343,17 +375,6 @@ func extractTitle(content string) string {
 	}
 
 	return firstLine
-}
-
-// sortResultsByRank sorts results by BM25 rank (lower is better).
-func sortResultsByRank(results []Result) {
-	for i := 0; i < len(results); i++ {
-		for j := i + 1; j < len(results); j++ {
-			if results[j].rank < results[i].rank {
-				results[i], results[j] = results[j], results[i]
-			}
-		}
-	}
 }
 
 // formatSearchError converts technical database errors into user-friendly messages.
