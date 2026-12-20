@@ -47,6 +47,9 @@ func (e *Exporter) ExportDocument(req ExportDocumentRequest) error {
 	if req.OutputPath == "" {
 		return fmt.Errorf("output path is required")
 	}
+	if !strings.EqualFold(filepath.Ext(req.OutputPath), ".md") {
+		return fmt.Errorf("output path must end in .md")
+	}
 
 	// Read the document file from vault
 	logger.WithField("documentPath", req.DocumentPath).Debug("reading document file")
@@ -203,10 +206,9 @@ type assetReference struct {
 	OriginalURL  string
 }
 
-// parseAssetURL parses an asset URL like /api/assets/@project/hash.ext
+// parseAssetURL parses an asset URL like /assets/@project/hash.ext (asset.Service.BuildURL)
 func (e *Exporter) parseAssetURL(url string) (*assetReference, error) {
-	// Match URLs like /api/assets/@project/hash.ext or /api/assets/@project/hash
-	re := regexp.MustCompile(`^/api/assets/(@[^/]+)/([a-f0-9]{64})(\.[\w]+)?$`)
+	re := regexp.MustCompile(`^/assets/(@[^/]+)/([a-f0-9]{64})(\.[\w]+)?$`)
 	matches := re.FindStringSubmatch(url)
 
 	if matches == nil {
@@ -216,10 +218,6 @@ func (e *Exporter) parseAssetURL(url string) (*assetReference, error) {
 	projectAlias := matches[1]
 	hash := matches[2]
 	ext := matches[3]
-
-	if ext == "" {
-		ext = ""
-	}
 
 	return &assetReference{
 		ProjectAlias: projectAlias,
@@ -234,7 +232,7 @@ func (e *Exporter) extractAssetReferences(markdown string) []*assetReference {
 	var refs []*assetReference
 
 	// Match markdown image syntax: ![alt](url)
-	imageRe := regexp.MustCompile(`!\[[^\]]*\]\((/api/assets/[^)]+)\)`)
+	imageRe := regexp.MustCompile(`!\[[^\]]*\]\((/assets/@[^)]+)\)`)
 	imageMatches := imageRe.FindAllStringSubmatch(markdown, -1)
 	for _, match := range imageMatches {
 		if len(match) > 1 {
@@ -245,7 +243,7 @@ func (e *Exporter) extractAssetReferences(markdown string) []*assetReference {
 	}
 
 	// Match markdown link syntax: [text](url) - only for asset URLs
-	linkRe := regexp.MustCompile(`\[[^\]]+\]\((/api/assets/[^)]+)\)`)
+	linkRe := regexp.MustCompile(`\[[^\]]+\]\((/assets/@[^)]+)\)`)
 	linkMatches := linkRe.FindAllStringSubmatch(markdown, -1)
 	for _, match := range linkMatches {
 		if len(match) > 1 {
