@@ -765,7 +765,7 @@ func (idx *Indexer) IndexAllJournals(ctx context.Context) error {
 				continue
 			}
 
-			if err := idx.reindexJournalDate(ctx, projectAlias, date); err != nil {
+			if err := idx.ReindexJournalDate(ctx, projectAlias, date); err != nil {
 				logger.Warnf("failed to index journal %s/%s: %v", projectAlias, date, err)
 				continue
 			}
@@ -854,7 +854,7 @@ func (idx *Indexer) ReindexPaths(ctx context.Context, changes []PathChange) ([]s
 
 	for alias, dates := range journalDates {
 		for date := range dates {
-			if err := idx.reindexJournalDate(ctx, alias, date); err != nil {
+			if err := idx.ReindexJournalDate(ctx, alias, date); err != nil {
 				logger.Warnf("failed to reindex journal %s/%s: %v", alias, date, err)
 			}
 		}
@@ -922,7 +922,7 @@ func (idx *Indexer) ReindexAfterSyncPull(ctx context.Context, headBefore, headAf
 	}
 }
 
-func (idx *Indexer) reindexJournalDate(ctx context.Context, projectAlias, date string) error {
+func (idx *Indexer) ReindexJournalDate(ctx context.Context, projectAlias, date string) error {
 	journalDir := filepath.Join(idx.vault.RootPath(), "projects", projectAlias, "journal")
 	journalFile := filepath.Join(journalDir, date+".json")
 

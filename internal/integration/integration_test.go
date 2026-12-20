@@ -134,7 +134,7 @@ func TestIntegration_WatcherAutoReindex(t *testing.T) {
 
 	docFile := document.NewDocumentFile(projectAlias, "Watcher Test", nil)
 	writer := document.NewFileWriter(env.vault)
-	docPath := path.Join("projects", projectAlias, "watcher-doc.json")
+	docPath := path.Join("projects", projectAlias, "doc-watcher.json")
 
 	err = writer.WriteFile(docPath, docFile)
 	require.NoError(t, err)
