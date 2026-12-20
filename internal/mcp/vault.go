@@ -31,7 +31,7 @@ type Vault interface {
 	CreateDocument(ctx context.Context, projectAlias, title, markdown string, tags []string) (path string, err error)
 	// UpdateDocument applies only the non-nil fields.
 	UpdateDocument(ctx context.Context, path string, title, markdown *string, tags *[]string) error
-	MoveDocument(ctx context.Context, path, targetProject string) error
+	MoveDocument(ctx context.Context, path, targetProject string) (newPath string, err error)
 	DeleteDocument(ctx context.Context, path string, hard bool) error
 	AppendJournal(ctx context.Context, projectAlias, content string, tags []string, date string) (JournalEntryInfo, error)
 	AddTagsToDocument(ctx context.Context, path string, tags []string) error

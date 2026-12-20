@@ -206,7 +206,7 @@ func (m *mcpVault) UpdateDocument(ctx context.Context, path string, title, markd
 	return err
 }
 
-func (m *mcpVault) MoveDocument(ctx context.Context, path, targetProject string) error {
+func (m *mcpVault) MoveDocument(ctx context.Context, path, targetProject string) (string, error) {
 	return m.documents.MoveToProject(ctx, path, targetProject)
 }
 

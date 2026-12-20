@@ -49,7 +49,7 @@ func (s *Service) ExportIndex(ctx context.Context) ([]IndexDoc, error) {
 	logger.WithFields(logrus.Fields{
 		"documents": len(docs),
 		"notes":     len(notes),
-	}).Info("exported search index")
+	}).Debug("exported search index")
 
 	return out, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"yanta/internal/project"
 )
@@ -38,6 +39,8 @@ type GetFilters struct {
 	OrderByUpdated bool
 	// Limit caps the number of rows returned; 0 means no limit.
 	Limit int
+	// Offset skips that many rows before returning; 0 means none.
+	Offset int
 }
 
 func NewStore(db *sql.DB) *Store {
@@ -347,7 +350,8 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 	}
 
 	query := `
-		SELECT path, project_alias, COALESCE(title, ''), kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at, COALESCE(deleted_at, '')
+		SELECT path, project_alias, COALESCE(title, ''), kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at, COALESCE(deleted_at, ''),
+		       COALESCE((SELECT GROUP_CONCAT(dt.tag, ' ') FROM doc_tag dt WHERE dt.path = doc.path), '')
 		FROM doc
 	`
 
@@ -361,9 +365,16 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 		query += " ORDER BY created_at DESC"
 	}
 
-	if filters.Limit > 0 {
+	switch {
+	case filters.Limit > 0:
 		query += " LIMIT ?"
 		args = append(args, filters.Limit)
+	case filters.Offset > 0:
+		query += " LIMIT -1"
+	}
+	if filters.Offset > 0 {
+		query += " OFFSET ?"
+		args = append(args, filters.Offset)
 	}
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -376,6 +387,7 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 	for rows.Next() {
 		d := new(Document)
 		var hasCodeInt, hasImagesInt, hasLinksInt int
+		var tags string
 		err := rows.Scan(
 			&d.Path,
 			&d.ProjectAlias,
@@ -389,6 +401,7 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 			&d.CreatedAt,
 			&d.UpdatedAt,
 			&d.DeletedAt,
+			&tags,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan document row: %w", err)
@@ -397,6 +410,9 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 		d.HasCode = intToBool(hasCodeInt)
 		d.HasImages = intToBool(hasImagesInt)
 		d.HasLinks = intToBool(hasLinksInt)
+		// Tags match [a-z0-9_-], so a space is a safe GROUP_CONCAT separator.
+		d.Tags = strings.Fields(tags)
+		slices.Sort(d.Tags)
 
 		documents = append(documents, d)
 	}
@@ -405,39 +421,7 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 		return nil, fmt.Errorf("error iterating document rows: %w", err)
 	}
 
-	for _, doc := range documents {
-		tags, err := s.getDocumentTags(ctx, q, doc.Path)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get tags for document %s: %w", doc.Path, err)
-		}
-		doc.Tags = tags
-	}
-
 	return documents, nil
-}
-
-func (s *Store) getDocumentTags(ctx context.Context, q queryer, docPath string) ([]string, error) {
-	query := `SELECT tag FROM doc_tag WHERE path = ? ORDER BY tag`
-	rows, err := q.QueryContext(ctx, query, docPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query tags: %w", err)
-	}
-	defer rows.Close()
-
-	tags := make([]string, 0)
-	for rows.Next() {
-		var tag string
-		if err := rows.Scan(&tag); err != nil {
-			return nil, fmt.Errorf("failed to scan tag: %w", err)
-		}
-		tags = append(tags, tag)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating tag rows: %w", err)
-	}
-
-	return tags, nil
 }
 
 func (s *Store) update(ctx context.Context, qe queryExecer, d *Document) (*Document, error) {

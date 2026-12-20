@@ -1,5 +1,6 @@
+import { Events } from "@wailsio/runtime";
 import type React from "react";
-import { createContext, useCallback, useMemo, useReducer, useRef } from "react";
+import { createContext, useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import {
 	flushSaveLayout,
 	loadLayoutForDocument,
@@ -159,6 +160,18 @@ export const PaneLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 	stateRef.current = state;
 
 	usePanePersistence(state);
+
+	useEffect(() => {
+		return Events.On("yanta/entry/moved", (ev) => {
+			const { path, newPath } = ev.data;
+			if (!path || !newPath) return;
+			for (const leaf of getLeaves(stateRef.current.root)) {
+				if (leaf.documentPath === path) {
+					dispatch({ type: "OPEN_DOCUMENT", paneId: leaf.id, documentPath: newPath });
+				}
+			}
+		});
+	}, []);
 
 	const splitPane = useCallback((paneId: string, direction: SplitDirection) => {
 		dispatch({ type: "SPLIT_PANE", paneId, direction });

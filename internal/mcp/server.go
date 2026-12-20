@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"yanta/internal/logger"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -25,8 +27,23 @@ type Server struct {
 func NewServer(v Vault, version string) *Server {
 	s := &Server{vault: v}
 	s.srv = mcp.NewServer(&mcp.Implementation{Name: "yanta", Version: version}, nil)
+	s.srv.AddReceivingMiddleware(recoverPanics)
 	s.register()
 	return s
+}
+
+// recoverPanics turns a handler panic into an error: go-sdk runs handlers in a
+// bare goroutine, so an unrecovered panic would crash the whole app.
+func recoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.WithField("method", method).Errorf("mcp handler panic: %v", r)
+				err = fmt.Errorf("internal error handling %s", method)
+			}
+		}()
+		return next(ctx, method, req)
+	}
 }
 
 // StreamableHandler returns the raw (unauthenticated) MCP HTTP handler. Callers
@@ -322,10 +339,11 @@ func (s *Server) handleMoveDocument(ctx context.Context, _ *mcp.CallToolRequest,
 	if a.Path == "" || a.TargetProject == "" {
 		return nil, opResult{}, fmt.Errorf("path and target_project are required")
 	}
-	if err := s.vault.MoveDocument(ctx, a.Path, a.TargetProject); err != nil {
+	newPath, err := s.vault.MoveDocument(ctx, a.Path, a.TargetProject)
+	if err != nil {
 		return nil, opResult{}, err
 	}
-	return text("Moved " + a.Path + " to @" + a.TargetProject), opResult{OK: true, Message: "moved"}, nil
+	return text("Moved " + a.Path + " to " + newPath), opResult{OK: true, Message: newPath}, nil
 }
 
 type deleteDocumentArgs struct {
