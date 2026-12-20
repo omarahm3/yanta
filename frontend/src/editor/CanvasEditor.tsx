@@ -120,7 +120,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 		// just-saved scene back in as `initialScene` on every onChange, so depending
 		// on its identity would re-run hydration on every edit (re-resolving every
 		// image against the backend). A genuine re-ingest (reload-from-disk) instead
-		// remounts this component via its `reloadNonce` key, so mount-time is correct.
+		// remounts this component via its `formGeneration` key, so mount-time is correct.
 		const initialSceneRef = useRef(initialScene);
 		// Vault refs whose dataURL failed to resolve on load. Kept so a transient
 		// resolve error doesn't permanently strip the reference from the saved scene.
@@ -237,22 +237,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 				cancelled = true;
 			};
 			// Mount-only: initialScene is captured via initialSceneRef, and a real
-			// re-ingest remounts this component (reloadNonce key). All other values
+			// re-ingest remounts this component (formGeneration key). All other values
 			// used here are stable refs/setters.
 		}, []);
 
-		// Flush pending save - called from timeout or cleanup
+		// Emits the scene to the parent synchronously (new images keep their inline
+		// dataURL), then again with vault refs once the asset store resolves.
 		const flushSave = useCallback(
 			async (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
 				// Stamp this flush. If a newer flush starts while our asset writes await,
-				// this one's elements are stale and its completion is dropped below.
+				// this one's elements are stale and its second emit is dropped below.
 				const myGeneration = ++flushGenerationRef.current;
 				const newAssets: Record<string, string> = { ...assetsRef.current };
-				// Vault refs stored by THIS flush, merged into assetsRef even if the
-				// completion is later dropped as stale — StoreDataURL is content-addressed,
-				// so this never loses a newer flush's work and avoids re-storing the image.
-				const newlyStored: Record<string, string> = {};
 				const processedFiles: Record<string, unknown> = {};
+				const toStore: string[] = [];
 
 				// Files actually referenced by a live image element. Excalidraw retains
 				// file-map entries for deleted images, so keying off elements (not the
@@ -262,30 +260,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 					elements as readonly { type?: string; fileId?: string }[],
 				);
 
-				// Process files - extract dataURLs to vault
 				for (const [fileId, file] of Object.entries(files)) {
 					if (!referencedFileIds.has(fileId)) {
 						continue; // file for a deleted image element — don't persist it
 					}
-					if (file.dataURL && !newAssets[fileId]) {
-						// New file - store to vault
-						try {
-							const ref = await StoreDataURL(projectAliasRef.current, file.dataURL);
-							newAssets[fileId] = ref;
-							newlyStored[fileId] = ref;
-							processedFiles[fileId] = {
-								...file,
-								vaultRef: ref,
-								// Remove dataURL to keep scene JSON small
-								dataURL: undefined,
-							};
-						} catch (err) {
-							BackendLogger.error(`Failed to store asset ${fileId}:`, err);
-							// Keep dataURL inline if storage fails
-							processedFiles[fileId] = file;
-						}
-					} else if (newAssets[fileId]) {
-						// Already stored - just keep the reference
+					if (newAssets[fileId]) {
 						processedFiles[fileId] = {
 							...file,
 							vaultRef: newAssets[fileId],
@@ -293,11 +272,72 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 						};
 					} else {
 						processedFiles[fileId] = file;
+						if (file.dataURL) {
+							toStore.push(fileId);
+						}
 					}
 				}
 
-				// Persist vault refs this flush stored regardless of whether we go on to
-				// emit — so a concurrent/later flush (and the store-check above) reuse them.
+				const emit = () => {
+					// Re-inject any vault ref whose dataURL failed to resolve on load: it's
+					// absent from Excalidraw's live file map (never added), so without this
+					// the reference would be stripped from the saved scene permanently. Only
+					// keep it while an image element still points at it.
+					for (const [fileId, entry] of Object.entries(unresolvedRefsRef.current)) {
+						if (referencedFileIds.has(fileId) && !processedFiles[fileId]) {
+							processedFiles[fileId] = {
+								id: fileId,
+								vaultRef: entry.vaultRef,
+								mimeType: entry.mimeType,
+								dataURL: undefined,
+							};
+							newAssets[fileId] = entry.vaultRef;
+						}
+					}
+
+					// Drop assets no longer referenced by any element. Keying off referenced
+					// image elements (not Excalidraw's file map, which retains entries for
+					// deleted images) keeps the asset map from growing without bound.
+					for (const fileId of Object.keys(newAssets)) {
+						if (!referencedFileIds.has(fileId)) {
+							delete newAssets[fileId];
+							delete unresolvedRefsRef.current[fileId];
+						}
+					}
+
+					assetsRef.current = newAssets;
+
+					const scene: ExcalidrawScene = {
+						elements: elements as ExcalidrawElement[],
+						// Persist only the whitelisted appState so a save fired mid-interaction
+						// (e.g. autosave while a text editor is open) can never freeze that
+						// interaction state into the document.
+						appState: sanitizeAppState(appState) as unknown as Record<string, unknown>,
+						files: { ...processedFiles } as ExcalidrawScene["files"],
+					};
+
+					// A fresh assets object per emit, so the parent's change detection sees
+					// the refs added by the second emit.
+					onChangeRef.current?.(scene, { ...newAssets });
+				};
+
+				emit();
+				if (toStore.length === 0) {
+					return;
+				}
+
+				// Vault refs stored by THIS flush, merged into assetsRef even if the
+				// second emit is later dropped as stale — StoreDataURL is content-addressed,
+				// so this never loses a newer flush's work and avoids re-storing the image.
+				const newlyStored: Record<string, string> = {};
+				for (const fileId of toStore) {
+					try {
+						newlyStored[fileId] = await StoreDataURL(projectAliasRef.current, files[fileId].dataURL);
+					} catch (err) {
+						BackendLogger.error(`Failed to store asset ${fileId}:`, err);
+					}
+				}
+
 				for (const [fileId, ref] of Object.entries(newlyStored)) {
 					assetsRef.current[fileId] = ref;
 				}
@@ -306,48 +346,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 				// fresher, so dropping this stale completion prevents overwriting the
 				// parent with older elements/asset map. The merge above already kept our
 				// stored refs for that newer flush to pick up.
-				if (myGeneration !== flushGenerationRef.current) {
+				if (myGeneration !== flushGenerationRef.current || Object.keys(newlyStored).length === 0) {
 					return;
 				}
 
-				// Re-inject any vault ref whose dataURL failed to resolve on load: it's
-				// absent from Excalidraw's live file map (never added), so without this
-				// the reference would be stripped from the saved scene permanently. Only
-				// keep it while an image element still points at it.
-				for (const [fileId, entry] of Object.entries(unresolvedRefsRef.current)) {
-					if (referencedFileIds.has(fileId) && !processedFiles[fileId]) {
-						processedFiles[fileId] = {
-							id: fileId,
-							vaultRef: entry.vaultRef,
-							mimeType: entry.mimeType,
-							dataURL: undefined,
-						};
-						newAssets[fileId] = entry.vaultRef;
-					}
+				for (const [fileId, ref] of Object.entries(newlyStored)) {
+					newAssets[fileId] = ref;
+					processedFiles[fileId] = { ...files[fileId], vaultRef: ref, dataURL: undefined };
 				}
-
-				// Drop assets no longer referenced by any element. Keying off referenced
-				// image elements (not Excalidraw's file map, which retains entries for
-				// deleted images) keeps the asset map from growing without bound.
-				for (const fileId of Object.keys(newAssets)) {
-					if (!referencedFileIds.has(fileId)) {
-						delete newAssets[fileId];
-						delete unresolvedRefsRef.current[fileId];
-					}
-				}
-
-				assetsRef.current = newAssets;
-
-				const scene: ExcalidrawScene = {
-					elements: elements as ExcalidrawElement[],
-					// Persist only the whitelisted appState so a save fired mid-interaction
-					// (e.g. autosave while a text editor is open) can never freeze that
-					// interaction state into the document.
-					appState: sanitizeAppState(appState) as unknown as Record<string, unknown>,
-					files: processedFiles as ExcalidrawScene["files"],
-				};
-
-				onChangeRef.current?.(scene, newAssets);
+				emit();
 			},
 			[],
 		);
@@ -387,10 +394,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = React.memo(
 					return;
 				}
 
-				// flushSave extracts any new image assets to the vault, then hands the
-				// scene to onChange. It runs synchronously up to onChange when there are
-				// no new files (the common shapes/text case), so the parent's form state
-				// updates within this same event — before any close/save can race it.
+				// flushSave hands the scene to onChange synchronously, so the parent's form
+				// state updates within this same event — before any close/save can race it.
+				// New images are swapped for vault refs in a second onChange once stored.
 				void flushSave(elements, appState, files);
 			},
 			[flushSave],
