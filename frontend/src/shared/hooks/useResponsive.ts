@@ -17,19 +17,14 @@ function getBreakpoint(width: number): Breakpoint {
 }
 
 export function useResponsive() {
-	const [width, setWidth] = useState(() =>
-		typeof window !== "undefined" ? window.innerWidth : 1200,
-	);
-	const [breakpoint, setBreakpoint] = useState<Breakpoint>(() => getBreakpoint(width));
+	const [breakpoint, setBreakpoint] = useState<Breakpoint>(() => getBreakpoint(window.innerWidth));
 
 	useEffect(() => {
 		let rafId: number;
 		const handleResize = () => {
 			cancelAnimationFrame(rafId);
 			rafId = requestAnimationFrame(() => {
-				const w = window.innerWidth;
-				setWidth(w);
-				setBreakpoint(getBreakpoint(w));
+				setBreakpoint(getBreakpoint(window.innerWidth));
 			});
 		};
 		window.addEventListener("resize", handleResize);
@@ -40,7 +35,6 @@ export function useResponsive() {
 	}, []);
 
 	return {
-		width,
 		breakpoint,
 		isSm: breakpoint === "sm",
 		isMd: breakpoint === "md",
