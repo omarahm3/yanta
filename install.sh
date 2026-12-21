@@ -8,6 +8,11 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 GITHUB_REPO="omarahm3/yanta"
+MINISIGN_PUBKEY="U0yL7Zix0QvOZ6pp7xZ9HYzPDGLvgSu25IfTsOInUYeMwQl5hT2l4rSN"
+# Releases are signed with SLH-DSA (post-quantum); only minisign >= 2.0 can verify them.
+MINISIGN_VERSION="2.0.1"
+MINISIGN_SHA256="a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d"
+MINISIGN=""
 INSTALL_DIR="/usr/local/bin"
 TMP_DIR=$(mktemp -d)
 
@@ -103,6 +108,64 @@ download_file() {
     return 0
 }
 
+ensure_minisign() {
+    if command -v minisign >/dev/null 2>&1; then
+        local major
+        major=$(minisign -v 2>/dev/null | awk '{print $2}' | cut -d. -f1)
+        if [ "${major:-0}" -ge 2 ]; then
+            MINISIGN="minisign"
+            return 0
+        fi
+        print_info "System minisign is older than 2.0 and cannot verify SLH-DSA signatures; fetching minisign $MINISIGN_VERSION."
+    fi
+
+    local arch
+    case "$(uname -m)" in
+        x86_64|amd64) arch="x86_64" ;;
+        aarch64|arm64) arch="aarch64" ;;
+        *) print_error "Unsupported CPU architecture for minisign download: $(uname -m)"; exit 1 ;;
+    esac
+    local tarball="$TMP_DIR/minisign.tar.gz"
+    if ! download_file "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-linux.tar.gz" "$tarball"; then
+        print_error "Failed to download minisign $MINISIGN_VERSION."
+        exit 1
+    fi
+    if ! echo "$MINISIGN_SHA256  $tarball" | sha256sum -c - >/dev/null 2>&1; then
+        print_error "minisign download does not match the pinned checksum."
+        exit 1
+    fi
+    tar xzf "$tarball" -C "$TMP_DIR" "minisign-linux/$arch/minisign" 2>/dev/null
+    MINISIGN="$TMP_DIR/minisign-linux/$arch/minisign"
+    chmod +x "$MINISIGN"
+}
+
+verify_package() {
+    local pkg=$1
+    local base="https://github.com/$GITHUB_REPO/releases/download/v$VERSION"
+
+    if [ -z "$MINISIGN_PUBKEY" ]; then
+        print_error "MINISIGN_PUBKEY is not set in this installer; refusing to install an unverified package."
+        exit 1
+    fi
+    ensure_minisign
+    if ! download_file "$base/SHA256SUMS" "$TMP_DIR/SHA256SUMS" || ! download_file "$base/SHA256SUMS.minisig2" "$TMP_DIR/SHA256SUMS.minisig2"; then
+        print_error "v$VERSION has no signed SHA256SUMS; only releases with SHA256SUMS and SHA256SUMS.minisig2 can be installed by this script."
+        exit 1
+    fi
+    if ! "$MINISIGN" -Vm "$TMP_DIR/SHA256SUMS" -x "$TMP_DIR/SHA256SUMS.minisig2" -P "$MINISIGN_PUBKEY"; then
+        print_error "SHA256SUMS signature verification failed."
+        exit 1
+    fi
+    if ! awk -v f="$pkg" '$2 == f' "$TMP_DIR/SHA256SUMS" | grep -E '^[0-9a-f]{64}  ' > "$TMP_DIR/pkg.sum"; then
+        print_error "$pkg is not listed in SHA256SUMS."
+        exit 1
+    fi
+    if ! (cd "$TMP_DIR" && sha256sum -c pkg.sum); then
+        print_error "Checksum mismatch for $pkg."
+        exit 1
+    fi
+}
+
 install_arch() {
     print_info "Installing Yanta for Arch Linux..."
     
@@ -128,6 +191,8 @@ install_arch() {
         exit 1
     fi
     
+    verify_package "$pkg_file"
+
     print_info "Installing package..."
     $SUDO pacman -U --noconfirm "$TMP_DIR/$pkg_file"
     
@@ -136,6 +201,13 @@ install_arch() {
 
 install_ubuntu() {
     print_info "Installing Yanta for Ubuntu/Debian..."
+
+    local glibc
+    glibc=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
+    if [ "$(printf '%s\n' 2.38 "$glibc" | sort -V | head -1)" != 2.38 ]; then
+        print_error "Yanta requires glibc >= 2.38 (Ubuntu 24.04+ / Debian 13+); found $glibc"
+        exit 1
+    fi
     
     print_info "Updating package cache..."
     $SUDO apt-get update -qq
@@ -164,6 +236,8 @@ install_ubuntu() {
         exit 1
     fi
     
+    verify_package "$deb_file"
+
     print_info "Installing package..."
     $SUDO dpkg -i "$TMP_DIR/$deb_file"
     
