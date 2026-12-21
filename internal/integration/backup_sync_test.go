@@ -662,16 +662,15 @@ func TestBackupPerformance(t *testing.T) {
 	// Log summary
 	t.Logf("\n=== Performance Test Summary ===")
 	t.Logf("Vault: %d files, %.2f MB", totalFiles, vaultSizeMB)
-	t.Logf("Backup creation: %.3f seconds (requirement: < 5s)", backupDuration.Seconds())
-	t.Logf("Backup restore: %.3f seconds (requirement: < 5s)", restoreDuration.Seconds())
+	t.Logf("Backup creation: %.3f seconds (budget: %.0fs)", backupDuration.Seconds(), backupTimeBudgetSeconds())
+	t.Logf("Backup restore: %.3f seconds (budget: %.0fs)", restoreDuration.Seconds(), backupTimeBudgetSeconds())
 	t.Logf("Backup size: %.2f MB", backupSizeMB)
 
-	// Both operations should complete in under 5 seconds total
 	totalTime := backupDuration + restoreDuration
 	t.Logf("Total time: %.3f seconds", totalTime.Seconds())
 
 	// Final assertions
-	require.Less(t, backupDuration.Seconds(), 5.0, "Backup creation exceeded 5 second requirement")
+	require.Less(t, backupDuration.Seconds(), backupTimeBudgetSeconds(), "Backup creation exceeded the time budget")
 	require.Less(t, restoreDuration.Seconds(), backupTimeBudgetSeconds(), "Backup restore exceeded the time budget")
 }
 
