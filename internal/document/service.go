@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -760,22 +763,33 @@ func (s *Service) HardDeleteBatch(ctx context.Context, paths []string) error {
 		deletedDocs[path] = doc
 	}
 
+	staged, err := s.stageDeletes(paths)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			restoreStaged(staged)
+		}
+	}()
+
 	for _, path := range paths {
 		if err := s.store.HardDeleteTx(ctx, tx, path); err != nil {
 			logger.WithError(err).WithField("path", path).Error("failed to hard delete document from database in batch")
 			return fmt.Errorf("hard deleting document %s from database: %w", path, err)
 		}
-
-		if err := s.fm.DeleteFile(path); err != nil {
-			if !errors.Is(err, ErrNotFound) {
-				return fmt.Errorf("deleting document file %s: %w", path, err)
-			}
-			logger.WithField("path", path).Warn("document file already missing; removing metadata only")
-		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing transaction: %w", err)
+	}
+	committed = true
+
+	for _, sd := range staged {
+		if err := os.Remove(sd.staged); err != nil {
+			logger.WithError(err).WithField("path", sd.staged).Error("failed to remove staged document file after batch hard delete")
+		}
 	}
 
 	for _, path := range paths {
@@ -801,6 +815,52 @@ func (s *Service) HardDeleteBatch(ctx context.Context, paths []string) error {
 	logger.WithField("count", len(paths)).Info("documents hard deleted in batch")
 
 	return nil
+}
+
+type stagedDelete struct {
+	abs    string
+	staged string
+}
+
+// stageDeletes renames each document file aside so a batch never unlinks a file
+// before its rows commit. On error every file already moved is put back.
+func (s *Service) stageDeletes(paths []string) ([]stagedDelete, error) {
+	var staged []stagedDelete
+	fail := func(err error) ([]stagedDelete, error) {
+		restoreStaged(staged)
+		return nil, err
+	}
+	for _, p := range paths {
+		abs, err := s.vault.DocumentPath(p)
+		if err != nil {
+			return fail(fmt.Errorf("resolving document file %s: %w", p, err))
+		}
+		info, err := os.Lstat(abs)
+		if errors.Is(err, fs.ErrNotExist) {
+			logger.WithField("path", p).Warn("document file already missing; removing metadata only")
+			continue
+		}
+		if err != nil {
+			return fail(fmt.Errorf("checking document file %s: %w", p, err))
+		}
+		if info.IsDir() {
+			return fail(fmt.Errorf("document file %s is a directory", p))
+		}
+		tmp := filepath.Join(filepath.Dir(abs), ".tmp-delete-"+filepath.Base(abs)+".tmp")
+		if err := os.Rename(abs, tmp); err != nil {
+			return fail(fmt.Errorf("staging document file %s for deletion: %w", p, err))
+		}
+		staged = append(staged, stagedDelete{abs: abs, staged: tmp})
+	}
+	return staged, nil
+}
+
+func restoreStaged(staged []stagedDelete) {
+	for _, sd := range staged {
+		if err := os.Rename(sd.staged, sd.abs); err != nil {
+			logger.WithError(err).WithField("path", sd.abs).Error("failed to restore staged document file")
+		}
+	}
 }
 
 func (s *Service) HardDeleteByProject(ctx context.Context, projectAlias string) error {

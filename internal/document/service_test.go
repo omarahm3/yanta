@@ -1373,6 +1373,45 @@ func TestService_HardDeleteBatch_FileDeleteFailureKeepsRow(t *testing.T) {
 	assert.NoError(t, err, "row must survive a failed batch")
 }
 
+func TestService_HardDeleteBatch_LaterFileFailureKeepsEarlierFiles(t *testing.T) {
+	service, v, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	var paths []string
+	contents := map[string][]byte{}
+	for _, title := range []string{"One", "Two", "Three"} {
+		path, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: title, Blocks: []BlockNoteBlock{}})
+		require.NoError(t, err)
+		abs, err := v.DocumentPath(path)
+		require.NoError(t, err)
+		data, err := os.ReadFile(abs)
+		require.NoError(t, err)
+		contents[path] = data
+		paths = append(paths, path)
+	}
+
+	abs2, err := v.DocumentPath(paths[1])
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(abs2))
+	require.NoError(t, os.MkdirAll(filepath.Join(abs2, "child"), 0o755))
+
+	err = service.HardDeleteBatch(ctx, paths)
+	require.Error(t, err, "an undeletable file must fail the batch")
+
+	for _, path := range paths {
+		_, err := service.store.GetByPathIncludingDeleted(ctx, path)
+		assert.NoError(t, err, "row %s must survive a failed batch", path)
+	}
+	for _, path := range []string{paths[0], paths[2]} {
+		abs, err := v.DocumentPath(path)
+		require.NoError(t, err)
+		data, err := os.ReadFile(abs)
+		require.NoError(t, err, "file %s must survive a failed batch", path)
+		assert.Equal(t, contents[path], data)
+	}
+}
+
 func TestService_Restore_ActiveDocumentErrors(t *testing.T) {
 	service, _, cleanup := setupServiceTest(t)
 	defer cleanup()
