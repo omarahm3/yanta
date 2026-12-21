@@ -11,6 +11,7 @@ on:
 jobs:
   build:
     uses: ./.github/workflows/build-release.yml
+    secrets: inherit
     with:
       version: ${{ github.event.inputs.version != '' && github.event.inputs.version || format('0.0.0-test.{0}', github.run_number) }}
       artifact_suffix: -${{ github.event.inputs.version != '' && github.event.inputs.version || format('0.0.0-test.{0}', github.run_number) }}

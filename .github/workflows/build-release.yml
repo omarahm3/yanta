@@ -242,6 +242,13 @@ jobs:
         ! grep -q 'not found' ldd.txt
 
     - name: Launch
+      # Unprivileged containers have no bubblewrap sandbox and no GPU; WebKitGTK
+      # must be told so, or the web process dies and evaluate_javascript traps.
+      env:
+        WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+        WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        WEBKIT_DISABLE_COMPOSITING_MODE: '1'
+        LIBGL_ALWAYS_SOFTWARE: '1'
       run: |
         export YANTA_HOME=$(mktemp -d)
         set +e
