@@ -95,3 +95,4 @@ frontend/bindings/*
 GEMINI.md
 CLAUDE.local.md
 .github/copilot-instructions.md
+frontend/coverage/

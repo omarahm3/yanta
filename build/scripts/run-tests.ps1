@@ -41,7 +41,7 @@ Write-Host "Note: Skipping -race on Windows (requires CGO/MinGW)"
 
 # Run tests with coverage
 Write-Host "Running Go tests..."
-& go test -v -coverprofile=$CoverageOut -covermode=atomic ./...
+& go test -v "-coverprofile=$CoverageOut" -covermode=atomic ./...
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR: Tests failed with exit code $LASTEXITCODE" -ForegroundColor Red
