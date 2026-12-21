@@ -45,7 +45,7 @@ func setupTestDataDir(t *testing.T) string {
 	database, err := db.OpenDB(filepath.Join(dataDir, "yanta.db"))
 	require.NoError(t, err)
 	require.NoError(t, db.RunMigrations(database))
-	t.Cleanup(func() { db.CloseDB(database) })
+	require.NoError(t, db.CloseDB(database))
 
 	return dataDir
 }

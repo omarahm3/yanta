@@ -15,9 +15,6 @@ jobs:
   test-backend:
     name: Test Backend (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # windows-latest is advisory until the temp-file watcher filter and the
-    # locked-rename retry land (fix/watcher-external-changes, fix/file-io-export).
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
