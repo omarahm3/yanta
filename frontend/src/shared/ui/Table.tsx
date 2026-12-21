@@ -37,10 +37,13 @@ export const Table: React.FC<TableProps> = ({
 	const containerRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
-		if (containerRef.current && selectedRowId) {
-			const row = containerRef.current.querySelector(`[data-row-id="${selectedRowId}"]`);
-			row?.scrollIntoView({ block: "nearest" });
+		if (!selectedRowId) return;
+		const row = containerRef.current?.querySelector<HTMLElement>(`[data-row-id="${selectedRowId}"]`);
+		if (!row) return;
+		if (document.activeElement?.matches('[role="grid"] [data-row-id]')) {
+			row.focus({ preventScroll: true });
 		}
+		row.scrollIntoView({ block: "nearest" });
 	}, [selectedRowId]);
 
 	const getColumnStyles = (column: TableColumn) => {
@@ -126,6 +129,7 @@ export const Table: React.FC<TableProps> = ({
 						onClick={() => onRowSelect?.(row)}
 						onDoubleClick={() => onRowDoubleClick?.(row)}
 						onKeyDown={(e) => {
+							if (e.target !== e.currentTarget) return;
 							if (e.key === "Enter" || e.key === " ") {
 								e.preventDefault();
 								onRowSelect?.(row);

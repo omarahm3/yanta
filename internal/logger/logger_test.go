@@ -3,6 +3,7 @@ package logger
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -69,5 +70,62 @@ func TestExplicitLogDirOverrideStillWritesFile(t *testing.T) {
 	}
 	if info.Size() == 0 {
 		t.Fatal("expected log file to have content when dir/file overrides are set")
+	}
+}
+
+func TestInitRotatesOversizedLog(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("YANTA_LOG_DIR", tmp)
+	logPath := filepath.Join(tmp, "yanta.log")
+	if err := os.WriteFile(logPath, make([]byte, 2048), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Init(&Config{Level: "info", LogFile: "yanta.log", LogDir: tmp, MaxSize: 1024}); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	defer Close()
+
+	rotated, err := os.Stat(logPath + ".1")
+	if err != nil {
+		t.Fatalf("expected rotated log: %v", err)
+	}
+	if rotated.Size() != 2048 {
+		t.Fatalf("rotated log size = %d, want 2048", rotated.Size())
+	}
+	current, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Size() >= 1024 {
+		t.Fatalf("current log size = %d, want < 1024 after rotation", current.Size())
+	}
+}
+
+func TestInitLogFileIsOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permissions only")
+	}
+	tmp := t.TempDir()
+	t.Setenv("YANTA_LOG_DIR", tmp)
+	logPath := filepath.Join(tmp, "yanta.log")
+	if err := os.WriteFile(logPath, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(logPath, 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Init(&Config{Level: "info", LogFile: "yanta.log", LogDir: tmp}); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	defer Close()
+
+	info, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("log file mode = %o, want 600", perm)
 	}
 }

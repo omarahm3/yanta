@@ -93,7 +93,7 @@ export function registerProjectCommands(
 		commands.push({
 			id: "switch-last",
 			icon: <ArrowLeftRight className="text-lg" />,
-			text: `Switch to @${previousProject.alias}`,
+			text: `Switch to ${previousProject.alias}`,
 			hint: previousProject.name,
 			shortcut: getShortcutForCommand("switch-last"),
 			group: "Projects",

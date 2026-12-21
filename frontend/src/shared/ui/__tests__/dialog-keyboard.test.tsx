@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DialogProvider } from "../../../app/context";
 import { useErrorDialogStore } from "../../stores/errorDialog.store";
 import type { ParsedGitError } from "../../utils/gitErrorParser";
@@ -70,12 +70,13 @@ describe("dialog keyboard traversal", () => {
 
 	it("lets keyboard users reach every migration conflict control", async () => {
 		const user = userEvent.setup();
+		const onConfirm = vi.fn();
 
 		render(
 			<MigrationConflictDialog
 				isOpen
 				onCancel={() => {}}
-				onConfirm={() => {}}
+				onConfirm={onConfirm}
 				conflictInfo={{
 					localPath: "/tmp/local",
 					targetPath: "/tmp/target",
@@ -95,10 +96,11 @@ describe("dialog keyboard traversal", () => {
 			/>,
 		);
 
-		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveAttribute(
-			"aria-checked",
-			"true",
-		);
+		for (const radio of screen.getAllByRole("radio")) {
+			expect(radio).toHaveAttribute("aria-checked", "false");
+		}
+		expect(screen.queryByText(/Recommended/i)).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Proceed with Migration" })).toBeDisabled();
 		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveFocus();
 
 		await user.tab({ shift: true });
@@ -112,6 +114,17 @@ describe("dialog keyboard traversal", () => {
 
 		await user.tab({ shift: true });
 		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveFocus();
+		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveAttribute(
+			"aria-checked",
+			"false",
+		);
+
+		await user.keyboard("[ArrowDown]");
+		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveFocus();
+		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveAttribute(
+			"aria-checked",
+			"true",
+		);
 
 		await user.keyboard("[ArrowDown]");
 		expect(screen.getByRole("radio", { name: /Use Local/i })).toHaveFocus();
@@ -129,5 +142,8 @@ describe("dialog keyboard traversal", () => {
 
 		await user.tab();
 		expect(screen.getByRole("button", { name: "Proceed with Migration" })).toHaveFocus();
+
+		await user.keyboard("[Enter]");
+		expect(onConfirm).toHaveBeenCalledExactlyOnceWith("merge_both");
 	});
 });

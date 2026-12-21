@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -11,25 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
+
+	"yanta/internal/plugins"
 )
 
 const signatureFileName = "signature.json"
-
-var skippedDirs = map[string]struct{}{
-	".git":         {},
-	".keys":        {},
-	"node_modules": {},
-}
-
-type signaturePayload struct {
-	Algorithm   string `json:"algorithm"`
-	PublisherID string `json:"publisherId"`
-	KeyID       string `json:"keyId"`
-	Digest      string `json:"digest"`
-	Signature   string `json:"signature"`
-}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -108,7 +94,7 @@ func runSign(args []string) {
 		fatalf("private key must be %d raw bytes in base64", ed25519.PrivateKeySize)
 	}
 
-	digestHex, err := computeDigest(root)
+	digestHex, err := plugins.ComputePluginDigest(root)
 	if err != nil {
 		fatalf("compute digest: %v", err)
 	}
@@ -117,7 +103,7 @@ func runSign(args []string) {
 		fatalf("decode digest: %v", err)
 	}
 	signature := ed25519.Sign(ed25519.PrivateKey(privateKeyRaw), digestBytes)
-	payload := signaturePayload{
+	payload := plugins.PackageSignature{
 		Algorithm:   "ed25519",
 		PublisherID: strings.TrimSpace(*publisherID),
 		KeyID:       strings.TrimSpace(*keyID),
@@ -159,61 +145,6 @@ func mustPluginDir(raw string) string {
 	return absRoot
 }
 
-func computeDigest(root string) (string, error) {
-	files, err := collectPluginFiles(root)
-	if err != nil {
-		return "", err
-	}
-
-	hash := sha256.New()
-	for _, rel := range files {
-		hash.Write([]byte(rel))
-		hash.Write([]byte{0})
-		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			return "", fmt.Errorf("read %s: %w", rel, err)
-		}
-		hash.Write(content)
-		hash.Write([]byte{0})
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func collectPluginFiles(root string) ([]string, error) {
-	files := make([]string, 0, 32)
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-
-		if d.IsDir() {
-			if _, shouldSkip := skippedDirs[d.Name()]; shouldSkip {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "." || strings.HasPrefix(rel, "../") {
-			return fmt.Errorf("invalid file outside plugin root: %s", path)
-		}
-		if rel == signatureFileName {
-			return nil
-		}
-		files = append(files, rel)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	return files, nil
-}
-
 func printUsage() {
 	fmt.Println(`yanta-plugin: Yanta plugin packaging CLI
 
@@ -227,8 +158,8 @@ Commands:
 
 Examples:
   go run ./cmd/yanta-plugin build -plugin ./examples/plugins/generic-editor-extension -entry plugin.ts -out main.js
-  go run ./cmd/yanta-plugin keygen -out ./my-plugin/.keys
-  go run ./cmd/yanta-plugin sign -plugin ./my-plugin -private-key ./my-plugin/.keys/private.key -publisher-id my.publisher -key-id my-key-1`)
+  go run ./cmd/yanta-plugin keygen -out ./my-plugin-keys
+  go run ./cmd/yanta-plugin sign -plugin ./my-plugin -private-key ./my-plugin-keys/private.key -publisher-id my.publisher -key-id my-key-1`)
 }
 
 func fatalf(format string, args ...any) {

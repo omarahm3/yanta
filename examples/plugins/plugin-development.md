@@ -56,6 +56,8 @@ capabilities = ["commands", "editorExtensions"]
 
 `api_version` must match YANTA plugin API major.
 
+`id` must start with a letter or digit and may only contain letters, digits, `.`, `_` and `-` (max 128 characters).
+
 ## 5) Plugin Entrypoint Contract
 
 Your built module must export `setup(api)`:
@@ -130,7 +132,8 @@ Source imports are fine. Bundling them into `main.js` is rejected.
 2. Enable `Community Plugins`.
 3. Install your plugin folder.
 4. Enable plugin toggle.
-5. Verify commands/editor contributions in app.
+5. Restart YANTA. Disabled plugins are never loaded, so enabling takes effect on the next launch.
+6. Verify commands/editor contributions in app.
 
 ## 10) Ship Format
 
@@ -139,7 +142,10 @@ Ship a folder (or zip) containing:
 1. `plugin.toml`
 2. `main.js`
 3. `main.meta.json`
-4. Any runtime assets your plugin needs
+4. `signature.json` (signed zip packages only, written by `yanta-plugin sign`)
+5. Any runtime assets your plugin needs
+
+The folder you sign and zip must not contain `.git`, `.keys` or `node_modules`: `yanta-plugin sign` refuses it and the installer rejects it with `PLUGIN_BAD_SOURCE`. Keep your keys outside the plugin folder and sign a clean staging copy.
 
 ## 11) Validation Errors
 

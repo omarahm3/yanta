@@ -13,14 +13,23 @@ import (
 	"yanta/internal/document"
 	"yanta/internal/vault"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 type mockIndexer struct {
-	indexed []string
-	removed []string
-	mu      sync.Mutex
+	indexed  []string
+	removed  []string
+	journals []string
+	mu       sync.Mutex
+}
+
+func (m *mockIndexer) ReindexJournalDate(ctx context.Context, projectAlias, date string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journals = append(m.journals, projectAlias+"/"+date)
+	return nil
 }
 
 func (m *mockIndexer) IndexDocument(ctx context.Context, path string) error {
@@ -147,9 +156,11 @@ func TestWatcher_DebounceRapidWrites(t *testing.T) {
 	v := createTestVault(t)
 	mockIdx := &mockIndexer{}
 
-	watcher, err := NewWatcher(v, mockIdx,
-		WithDebounceWindow(200*time.Millisecond))
+	const window = time.Second
+	watcher, err := NewWatcher(v, mockIdx, WithDebounceWindow(window))
 	require.NoError(t, err)
+
+	docPath := createDocumentInVault(t, v, "@test-project", "Test")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -158,30 +169,24 @@ func TestWatcher_DebounceRapidWrites(t *testing.T) {
 	require.NoError(t, err)
 	defer watcher.Stop()
 
-	createProjectDir(t, v, "@test-project")
-	time.Sleep(200 * time.Millisecond)
-
-	docPath := createDocumentInVault(t, v, "@test-project", "Test")
-	time.Sleep(300 * time.Millisecond)
-
-	mockIdx.mu.Lock()
-	initialCount := len(mockIdx.indexed)
-	mockIdx.mu.Unlock()
-
+	start := time.Now()
 	for i := 0; i < 10; i++ {
 		modifyDocument(t, v, docPath, fmt.Sprintf("Content %d", i))
 		time.Sleep(10 * time.Millisecond)
 	}
+	require.Less(t, time.Since(start), window, "burst must fit in one debounce window")
 
-	time.Sleep(400 * time.Millisecond)
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		mockIdx.mu.Lock()
+		defer mockIdx.mu.Unlock()
+		assert.NotEmpty(c, mockIdx.indexed)
+	}, 5*time.Second, 50*time.Millisecond)
+
+	time.Sleep(window + 200*time.Millisecond)
 
 	mockIdx.mu.Lock()
 	defer mockIdx.mu.Unlock()
-
-	totalIndexed := len(mockIdx.indexed)
-	newIndexes := totalIndexed - initialCount
-
-	assert.Equal(t, 1, newIndexes, "rapid writes should be debounced to single index")
+	assert.Equal(t, []string{docPath}, mockIdx.indexed, "rapid writes should be debounced to single index")
 }
 
 func TestWatcher_DeleteDocument(t *testing.T) {
@@ -304,22 +309,17 @@ func TestWatcher_MultipleDocuments(t *testing.T) {
 	require.NoError(t, err)
 	defer watcher.Stop()
 
-	createProjectDir(t, v, "@project-1")
-	createProjectDir(t, v, "@project-2")
-	time.Sleep(200 * time.Millisecond)
-
 	doc1 := createDocumentInVault(t, v, "@project-1", "Document 1")
 	doc2 := createDocumentInVault(t, v, "@project-1", "Document 2")
 	doc3 := createDocumentInVault(t, v, "@project-2", "Document 3")
 
-	time.Sleep(1000 * time.Millisecond)
-
-	mockIdx.mu.Lock()
-	defer mockIdx.mu.Unlock()
-
-	assert.Contains(t, mockIdx.indexed, doc1, "doc1 should be indexed")
-	assert.Contains(t, mockIdx.indexed, doc2, "doc2 should be indexed")
-	assert.Contains(t, mockIdx.indexed, doc3, "doc3 should be indexed")
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		mockIdx.mu.Lock()
+		defer mockIdx.mu.Unlock()
+		assert.Contains(c, mockIdx.indexed, doc1, "doc1 should be indexed")
+		assert.Contains(c, mockIdx.indexed, doc2, "doc2 should be indexed")
+		assert.Contains(c, mockIdx.indexed, doc3, "doc3 should be indexed")
+	}, 5*time.Second, 50*time.Millisecond)
 }
 
 // documentContentHash computes the content hash of the document at relPath the
@@ -452,4 +452,57 @@ func TestWatcher_ExternalChange_AfterSelfWrite(t *testing.T) {
 	defer mockIdx.mu.Unlock()
 
 	assert.Contains(t, mockIdx.indexed, docPath, "external change after a self-write should be indexed")
+}
+
+func TestWatcher_SkipsAssetsDirectories(t *testing.T) {
+	v := createTestVault(t)
+	createFileInVault(t, v, "@test-project", "assets/image.png", "binary data")
+
+	watcher, err := NewWatcher(v, &mockIndexer{}, WithDebounceWindow(20*time.Millisecond))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	require.NoError(t, watcher.Start(ctx))
+	defer watcher.Stop()
+
+	require.NoError(t, os.MkdirAll(filepath.Join(v.ProjectPath("@new"), "assets"), 0755))
+	time.Sleep(200 * time.Millisecond)
+
+	watched := watcher.watcher.WatchList()
+	assert.Contains(t, watched, v.ProjectPath("@test-project"))
+	assert.Contains(t, watched, v.ProjectPath("@new"))
+	for _, p := range watched {
+		assert.NotEqual(t, "assets", filepath.Base(p), "assets directory %s must not be watched", p)
+	}
+}
+
+func TestWatcher_ExecuteIndexing_RoutesJournalAndSkipsNonDocs(t *testing.T) {
+	v := createTestVault(t)
+	mockIdx := &mockIndexer{}
+	w, err := NewWatcher(v, mockIdx)
+	require.NoError(t, err)
+
+	w.executeIndexing("projects/@p/journal/2026-12-20.json", fsnotify.Write)
+
+	mockIdx.mu.Lock()
+	assert.Equal(t, []string{"@p/2026-12-20"}, mockIdx.journals)
+	assert.Empty(t, mockIdx.indexed)
+	mockIdx.mu.Unlock()
+
+	assert.False(t, isDocumentFile("projects/@p/.project.json"))
+	assert.False(t, isDocumentFile("projects/@p/.tmp-doc-1.json"))
+	assert.False(t, isDocumentFile("projects/@p/journal/2026-12-20.json"))
+	assert.True(t, isDocumentFile("projects/@p/doc-x.json"))
+	assert.True(t, isJournalFile("projects/@p/journal/2026-12-20.json"))
+	assert.False(t, isJournalFile("projects/@p/journal/2026-12-20.json.tmp"))
+	assert.False(t, isJournalFile("projects/@p/journal/notes.json"))
+
+	docPath := createDocumentInVault(t, v, "@proj", "Doc")
+	failing, err := NewWatcher(v, &failingIndexer{mockIndexer: &mockIndexer{}})
+	require.NoError(t, err)
+	failing.executeIndexing(docPath, fsnotify.Write)
+	assert.False(t, failing.isReconciled(docPath, documentContentHash(t, v, docPath)),
+		"a failed IndexDocument must not mark the file reconciled")
 }

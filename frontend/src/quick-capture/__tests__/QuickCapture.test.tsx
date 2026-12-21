@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DialogProvider } from "../../app/context";
 import { HotkeyProvider } from "../../hotkeys";
 import { UserProgressProvider } from "../../onboarding";
@@ -90,6 +90,10 @@ describe("QuickCapture", () => {
 		localStorage.clear();
 	});
 
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	it("renders all components", async () => {
 		renderQuickCapture();
 
@@ -107,7 +111,7 @@ describe("QuickCapture", () => {
 		const { AppendEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
 
 		// Use a project from the mock list so we don't assume a hardcoded project exists
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -175,7 +179,7 @@ describe("QuickCapture", () => {
 		const { AppendEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
 
 		// Use a project from the mock list so we don't assume a hardcoded project exists
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -243,7 +247,7 @@ describe("QuickCapture", () => {
 	});
 
 	it("shows error when saving without project", async () => {
-		localStorage.removeItem("yanta:lastProject");
+		localStorage.removeItem("yanta:lastProject:test");
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -269,7 +273,7 @@ describe("QuickCapture", () => {
 			}),
 		);
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -291,7 +295,7 @@ describe("QuickCapture", () => {
 		const mockAppendEntry = AppendEntry as ReturnType<typeof vi.fn>;
 		mockAppendEntry.mockResolvedValue({ id: "abc123", content: "Test" });
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -316,7 +320,7 @@ describe("QuickCapture", () => {
 		};
 		window.addEventListener("unhandledrejection", handler);
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -347,7 +351,7 @@ describe("QuickCapture", () => {
 			}),
 		);
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -402,7 +406,7 @@ describe("QuickCapture", () => {
 	});
 
 	it("shows in-window success bar with Open and Undo after save-and-close", async () => {
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -423,11 +427,50 @@ describe("QuickCapture", () => {
 		expect(mockClose).not.toHaveBeenCalled();
 	});
 
+	describe("auto-close after save-and-close", () => {
+		const saveAndWaitForSuccessBar = async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
+			renderQuickCapture();
+
+			const textarea = await screen.findByRole("textbox");
+			fireEvent.change(textarea, { target: { value: "Test note" } });
+			fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+			await screen.findByText("Saved ✓");
+			return textarea;
+		};
+
+		it("stays open when text is typed during the save-and-close window", async () => {
+			const textarea = await saveAndWaitForSuccessBar();
+
+			fireEvent.change(textarea, { target: { value: "follow-up" } });
+			act(() => {
+				vi.advanceTimersByTime(4000);
+			});
+
+			expect(mockClose).not.toHaveBeenCalled();
+			expect(screen.getByRole("textbox")).toHaveValue("follow-up");
+			expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+		});
+
+		it("closes when the editor is still empty", async () => {
+			await saveAndWaitForSuccessBar();
+
+			act(() => {
+				vi.advanceTimersByTime(4000);
+			});
+
+			expect(mockClose).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("Undo in the success bar calls DeleteEntry and returns to the editor", async () => {
 		const { DeleteEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
 		const mockDeleteEntry = DeleteEntry as ReturnType<typeof vi.fn>;
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -459,7 +502,7 @@ describe("QuickCapture", () => {
 		const { Events } = await import("@wailsio/runtime");
 		const { ShowWindow } = await import("../../../bindings/yanta/internal/system/service");
 
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {
@@ -485,7 +528,7 @@ describe("QuickCapture", () => {
 	});
 
 	it("Save & New shows flash message", async () => {
-		localStorage.setItem("yanta:lastProject", MOCK_PROJECTS[0].alias);
+		localStorage.setItem("yanta:lastProject:test", MOCK_PROJECTS[0].alias);
 		renderQuickCapture();
 
 		await waitFor(() => {

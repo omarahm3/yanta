@@ -1,5 +1,6 @@
 import { FileText, FolderGit2, NotebookPen, Search, Settings } from "lucide-react";
 import { createElement, type MouseEvent, useCallback, useMemo } from "react";
+import { formatShortcutKeyForDisplay, LEADER_SHORTCUTS } from "@/config/shortcuts";
 import { useSidebarRegistryStore } from "../../sidebar/registry/sidebarRegistry.store";
 import { useDocumentCount } from "../stores/documentCount.store";
 import { useProjectContext } from "../stores/project.store";
@@ -67,7 +68,7 @@ export const useSidebarSections = ({
 					tooltip: {
 						tooltipId: "sidebar-documents",
 						description: "Documents",
-						shortcut: "Ctrl+1",
+						shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.dashboard.key),
 					},
 				},
 				{
@@ -79,7 +80,7 @@ export const useSidebarSections = ({
 					tooltip: {
 						tooltipId: "sidebar-journal",
 						description: "Journal",
-						shortcut: "Ctrl+J",
+						shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.journal.key),
 					},
 				},
 				{
@@ -91,7 +92,7 @@ export const useSidebarSections = ({
 					tooltip: {
 						tooltipId: "sidebar-search",
 						description: "Search",
-						shortcut: "Ctrl+Shift+F",
+						shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.search.key),
 					},
 				},
 				{
@@ -103,6 +104,7 @@ export const useSidebarSections = ({
 					tooltip: {
 						tooltipId: "sidebar-projects",
 						description: "Projects",
+						shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.projects.key),
 					},
 				},
 				{
@@ -114,7 +116,7 @@ export const useSidebarSections = ({
 					tooltip: {
 						tooltipId: "sidebar-settings",
 						description: "Settings",
-						shortcut: "Ctrl+,",
+						shortcut: formatShortcutKeyForDisplay(LEADER_SHORTCUTS.settings.key),
 					},
 				},
 			],

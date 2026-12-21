@@ -23,14 +23,6 @@ import {
 	ToastViewport,
 } from "../toast-primitives";
 
-vi.mock("../../../shared/stores/dialog.store", () => ({
-	useDialog: () => ({
-		isDialogOpen: false,
-		openDialog: vi.fn(),
-		closeDialog: vi.fn(),
-	}),
-}));
-
 vi.mock("../../../project", () => ({
 	useProjectContext: () => ({
 		projects: [
@@ -241,7 +233,7 @@ describe("accessibility baseline (axe)", () => {
 		expect(criticalOrSerious(await axe(dialog, AXE_OPTIONS))).toEqual([]);
 		expect(screen.getByRole("radio", { name: /Use Target/i })).toHaveAttribute(
 			"aria-checked",
-			"true",
+			"false",
 		);
 	});
 

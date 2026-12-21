@@ -84,6 +84,7 @@ vi.mock("../../../bindings/yanta/internal/document/service", () => ({
 			path: "projects/@api/doc-recent.json",
 			project_alias: "@api",
 			title: "Recent Doc",
+			kind: "document",
 			created_at: "2026-07-01",
 			updated_at: "2026-07-01",
 			deleted_at: "",
@@ -155,5 +156,21 @@ describe("GlobalSearch finder", () => {
 		fireEvent.keyDown(input, { key: "n", ctrlKey: true });
 
 		expect((await screen.findAllByText("Recent Doc")).length).toBeGreaterThan(0);
+	});
+
+	it("lets a focused Copy link button keep Enter and returns focus to the input on arrows", async () => {
+		render(<GlobalSearch onNavigate={onNavigate} />);
+		act(() => useGlobalSearchStore.getState().open());
+
+		const input = await screen.findByRole("combobox");
+		fireEvent.change(input, { target: { value: "auth" } });
+		const copyLink = await screen.findByRole("button", { name: "Copy link" });
+
+		fireEvent.keyDown(copyLink, { key: "Enter" });
+		expect(onNavigate).not.toHaveBeenCalled();
+
+		copyLink.focus();
+		fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowDown" });
+		expect(document.activeElement).toBe(input);
 	});
 });

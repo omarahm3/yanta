@@ -1,6 +1,5 @@
 import type React from "react";
 import { useCallback } from "react";
-import { useEscapeHandler } from "../../shared/hooks/useEscapeHandler";
 import { useUpdateCheck } from "../../shared/hooks/useUpdateCheck";
 import { Button } from "../../shared/ui";
 import { BackendLogger } from "../../shared/utils/backendLogger";
@@ -24,13 +23,6 @@ export const UpdateBanner: React.FC = () => {
 		}
 	}, [updateInfo]);
 
-	// Escape dismisses the prompt for keyboard-first users.
-	useEscapeHandler({
-		when: showPrompt,
-		onEscape: dismiss,
-		skipWhenDialogOpen: true,
-	});
-
 	if (!showPrompt || !updateInfo) return null;
 
 	return (
@@ -51,7 +43,7 @@ export const UpdateBanner: React.FC = () => {
 				</button>
 			</div>
 			<p className="mt-1 text-xs text-text-dim">
-				YANTA <span className="font-mono text-cyan">v{updateInfo.latestVersion}</span> is available.
+				YANTA <span className="font-mono text-accent">v{updateInfo.latestVersion}</span> is available.
 				{updateInfo.currentVersion && (
 					<>
 						{" "}

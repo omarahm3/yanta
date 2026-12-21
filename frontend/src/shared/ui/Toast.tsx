@@ -152,6 +152,8 @@ const getViewportPositionClasses = (position: string) => {
 	}
 };
 
+const ACTION_TOAST_DURATION_MS = 10_000;
+
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 	const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -162,7 +164,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 				id,
 				message,
 				type,
-				duration: options.duration ?? 4000,
+				duration: options.duration ?? (options.action ? ACTION_TOAST_DURATION_MS : 4000),
 				position: options.position ?? "bottom-right",
 				createdAt: Date.now(),
 				action: options.action,

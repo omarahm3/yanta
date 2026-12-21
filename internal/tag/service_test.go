@@ -7,6 +7,7 @@ import (
 
 	"yanta/internal/document"
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/project"
 	"yanta/internal/testutil"
 	"yanta/internal/vault"
@@ -35,12 +36,15 @@ func (m *mockProjectCache) GetByAlias(ctx context.Context, alias string) (*proje
 }
 
 func (m *mockIndexer) IndexDocument(ctx context.Context, docPath string) error {
-	m.indexedPaths = append(m.indexedPaths, docPath)
-
 	file, err := m.fm.ReadFile(docPath)
 	if err != nil {
 		return err
 	}
+	return m.IndexDocumentFile(ctx, docPath, file)
+}
+
+func (m *mockIndexer) IndexDocumentFile(ctx context.Context, docPath string, file *document.DocumentFile) error {
+	m.indexedPaths = append(m.indexedPaths, docPath)
 
 	existing, err := m.store.GetByPath(ctx, docPath)
 	if err != nil {
@@ -86,7 +90,7 @@ func setupServiceTest(t *testing.T) (*Service, func()) {
 	require.NoError(t, err, "Failed to create vault")
 
 	fm := document.NewFileManager(v)
-	service := NewService(database, store, fm, events.NewEventBus())
+	service := NewService(database, store, fm, nil, events.NewEventBus())
 
 	cleanup := func() {
 		testutil.CleanupTestDB(t, database)
@@ -341,9 +345,9 @@ func TestService_AddTagsToDocument_UpdatesJSONFile(t *testing.T) {
 		},
 	}
 
-	docService := document.NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	docService := document.NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
-	tagService := NewService(database, tagStore, fm, events.NewEventBus())
+	tagService := NewService(database, tagStore, fm, docService, events.NewEventBus())
 
 	// Create a test document
 	docPath, err := docService.Save(context.Background(), document.SaveRequest{
@@ -409,9 +413,9 @@ func TestService_RemoveTagsFromDocument_UpdatesJSONFile(t *testing.T) {
 		},
 	}
 
-	docService := document.NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	docService := document.NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
-	tagService := NewService(database, tagStore, fm, events.NewEventBus())
+	tagService := NewService(database, tagStore, fm, docService, events.NewEventBus())
 
 	// Create a test document
 	docPath, err := docService.Save(context.Background(), document.SaveRequest{
@@ -437,6 +441,12 @@ func TestService_RemoveTagsFromDocument_UpdatesJSONFile(t *testing.T) {
 	// Verify only "web" remains in JSON file
 	require.Equal(t, 1, len(file.Meta.Tags), "Expected 1 tag remaining in JSON file")
 	assert.Equal(t, "web", file.Meta.Tags[0], "Expected only 'web' tag to remain")
+
+	require.NoError(t, tagService.AddTagsToDocument(context.Background(), docPath, []string{"react", "golang"}))
+	require.NoError(t, tagService.RemoveTagsFromDocument(context.Background(), docPath, []string{" React ", "GOLANG"}))
+	file, err = fm.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"web"}, file.Meta.Tags, "mixed-case removal must match normalized file tags")
 }
 
 func TestService_RemoveAllDocumentTags_UpdatesJSONFile(t *testing.T) {
@@ -473,9 +483,9 @@ func TestService_RemoveAllDocumentTags_UpdatesJSONFile(t *testing.T) {
 		},
 	}
 
-	docService := document.NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	docService := document.NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
-	tagService := NewService(database, tagStore, fm, events.NewEventBus())
+	tagService := NewService(database, tagStore, fm, docService, events.NewEventBus())
 
 	// Create a test document
 	docPath, err := docService.Save(context.Background(), document.SaveRequest{
@@ -500,4 +510,47 @@ func TestService_RemoveAllDocumentTags_UpdatesJSONFile(t *testing.T) {
 
 	// Verify no tags remain in JSON file
 	assert.Equal(t, 0, len(file.Meta.Tags), "Expected no tags in JSON file")
+}
+
+type recordingWatcher struct {
+	hashes map[string]string
+}
+
+func (r *recordingWatcher) NoteAppWrite(relPath, contentHash string) {
+	r.hashes[relPath] = contentHash
+}
+
+func TestService_AddTagsToDocument_RoutesThroughSave(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, database)
+	ctx := context.Background()
+
+	v, err := vault.New(vault.Config{RootPath: t.TempDir()})
+	require.NoError(t, err)
+	p, err := project.New("Test", "@test", "", "")
+	require.NoError(t, err)
+	p, err = project.NewStore(database).Create(ctx, p)
+	require.NoError(t, err)
+
+	docStore := document.NewStore(database)
+	fm := document.NewFileManager(v)
+	idx := &mockIndexer{store: docStore, fm: fm}
+	rec := &recordingWatcher{hashes: map[string]string{}}
+	docService := document.NewService(database, docStore, v, idx, &mockProjectCache{projects: map[string]*project.Project{p.Alias: p}}, events.NewEventBus(), rec, git.NewOperationLock())
+	tagService := NewService(database, NewStore(database), fm, docService, events.NewEventBus())
+
+	docPath, err := docService.Save(ctx, document.SaveRequest{ProjectAlias: "@test", Title: "Doc", Blocks: []document.BlockNoteBlock{}})
+	require.NoError(t, err)
+	idx.indexedPaths = nil
+	delete(rec.hashes, docPath)
+
+	require.NoError(t, tagService.AddTagsToDocument(ctx, docPath, []string{"web"}))
+
+	hash, err := docService.GetDocumentHash(ctx, docPath)
+	require.NoError(t, err)
+	assert.Equal(t, hash, rec.hashes[docPath], "tag write must be noted to the watcher as an app write")
+	assert.Contains(t, idx.indexedPaths, docPath)
+	file, err := fm.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Contains(t, file.Meta.Tags, "web")
 }

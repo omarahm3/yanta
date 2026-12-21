@@ -4,15 +4,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+
+	"yanta/internal/vault"
 )
+
+// writeMu serialises the dedup check and the rename so concurrent writers of
+// the same hash never race onto one destination: Windows refuses to rename over
+// a file another handle holds open.
+// ponytail: global lock, switch to per-path locks if asset write throughput matters.
+var writeMu sync.Mutex
 
 type VaultProvider interface {
 	AssetsPath(projectAlias string) string
 	EnsureProjectDir(projectAlias string) error
 }
 
-func WriteAsset(vault VaultProvider, projectAlias string, data []byte, ext string) (*AssetInfo, error) {
-	if vault == nil {
+func WriteAsset(v VaultProvider, projectAlias string, data []byte, ext string) (*AssetInfo, error) {
+	if v == nil {
 		return nil, fmt.Errorf("vault cannot be nil")
 	}
 
@@ -30,13 +39,16 @@ func WriteAsset(vault VaultProvider, projectAlias string, data []byte, ext strin
 
 	mime := DetectMIME(ext)
 
-	if err := vault.EnsureProjectDir(projectAlias); err != nil {
+	if err := v.EnsureProjectDir(projectAlias); err != nil {
 		return nil, fmt.Errorf("ensuring project directory: %w", err)
 	}
 
-	assetsDir := vault.AssetsPath(projectAlias)
+	assetsDir := v.AssetsPath(projectAlias)
 	filename := hash + ext
 	filePath := filepath.Join(assetsDir, filename)
+
+	writeMu.Lock()
+	defer writeMu.Unlock()
 
 	// Content-addressed dedup: an existing file with the same hash already holds
 	// identical bytes — UNLESS a previous write was torn (crash/ENOSPC mid-write).
@@ -53,17 +65,8 @@ func WriteAsset(vault VaultProvider, projectAlias string, data []byte, ext strin
 	}
 
 	if !alreadyExists {
-		if err := writeFileAtomic(filePath, data, 0644); err != nil {
-			// Content addressing makes concurrent writers of the SAME hash race for
-			// the same destination; on Windows the losing rename can fail with
-			// "Access denied" while the winner's identical bytes land correctly. If
-			// the file is now present and hashes right, that's a success, not a
-			// failure — swallow the rename error.
-			if existing, rerr := os.ReadFile(filePath); rerr == nil && ComputeHash(existing) == hash {
-				alreadyExists = true
-			} else {
-				return nil, fmt.Errorf("writing asset file: %w", err)
-			}
+		if err := vault.WriteFileAtomic(filePath, data, 0o600); err != nil {
+			return nil, fmt.Errorf("writing asset file: %w", err)
 		}
 	}
 
@@ -74,39 +77,6 @@ func WriteAsset(vault VaultProvider, projectAlias string, data []byte, ext strin
 		MIME:         mime,
 		AlreadyExist: alreadyExists,
 	}, nil
-}
-
-// writeFileAtomic writes data to a temp file in the same directory then renames
-// it into place, so a reader never observes a partially-written asset and a
-// crash mid-write can't leave a truncated file that dedup would later trust.
-func writeFileAtomic(filePath string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(filePath)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	// Best-effort cleanup if we bail before the rename.
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("writing temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("syncing temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("closing temp file: %w", err)
-	}
-	if err := os.Chmod(tmpPath, perm); err != nil {
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		return fmt.Errorf("renaming temp file into place: %w", err)
-	}
-	return nil
 }
 
 func ReadAsset(vault VaultProvider, projectAlias, hash, ext string) ([]byte, error) {
@@ -202,4 +172,38 @@ func AssetExists(vault VaultProvider, projectAlias, hash, ext string) (bool, err
 	}
 
 	return true, nil
+}
+
+type DroppedFile struct {
+	Name    string `json:"name"`
+	MIME    string `json:"mime"`
+	DataURL string `json:"dataURL"`
+}
+
+// ReadDroppedFile reads a file dropped from the OS onto the window, accepting
+// only what Upload would store, so the webview never gets a general file reader.
+func ReadDroppedFile(path string) (DroppedFile, error) {
+	ext := NormalizeExtension(filepath.Ext(path))
+	if !ImageExtensions[ext] {
+		return DroppedFile{}, fmt.Errorf("unsupported file type: %q", ext)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return DroppedFile{}, fmt.Errorf("stat dropped file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return DroppedFile{}, fmt.Errorf("not a regular file")
+	}
+	if info.Size() == 0 {
+		return DroppedFile{}, fmt.Errorf("file is empty")
+	}
+	if info.Size() > MaxAssetBytes {
+		return DroppedFile{}, fmt.Errorf("file too large: max 10MB")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return DroppedFile{}, fmt.Errorf("reading dropped file: %w", err)
+	}
+	mime := DetectMIME(ext)
+	return DroppedFile{Name: filepath.Base(path), MIME: mime, DataURL: EncodeDataURL(mime, data)}, nil
 }

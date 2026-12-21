@@ -24,7 +24,8 @@ describe("JournalEntry mode-accent styling", () => {
 
 		const entry = screen.getByTestId("journal-entry");
 		expect(entry).toHaveAttribute("data-selected", "true");
-		expect(entry).toHaveAttribute("aria-selected", "true");
+		expect(entry).not.toHaveAttribute("aria-selected");
+		expect(entry).not.toHaveAttribute("role");
 	});
 
 	it("applies selected state to selection toggle button when selected", () => {

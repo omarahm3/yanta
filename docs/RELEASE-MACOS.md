@@ -8,16 +8,21 @@ clean Mac **with no Gatekeeper warning**, the app must be:
 2. **notarized** by Apple's notary service, and
 3. **stapled** so the notarization ticket travels with the `.dmg` offline.
 
+The app binary is universal (arm64 + x86_64), built with `lipo` from two Go
+builds.
+
 The pipeline does all three automatically when the required secrets are present.
 Without them it still builds an **unsigned** `.dmg` (which *will* trip
-Gatekeeper) so PRs and forks keep building.
+Gatekeeper) for dev, nightly and prerelease versions so PRs and forks keep
+building. A clean `vX.Y.Z` release tag **fails** without all six secrets
+(`MACOS_REQUIRE_SIGNING_FOR_RELEASE=1` in CI).
 
 ## Pipeline pieces
 
 | File | Role |
 | --- | --- |
 | `build/scripts/macos-sign-notarize.sh` | Signs the app, builds the `.dmg`, notarizes, staples, verifies. |
-| `build/darwin/entitlements.plist` | Hardened-Runtime entitlements (WebKit JIT, library loading). |
+| `build/darwin/entitlements.plist` | Hardened-Runtime entitlements (WebKit JIT only; library validation stays enabled). |
 | `build/release/Taskfile.yml` → `macos:dmg` | Invokes the script as part of `task release:macos`. |
 | `.github/workflows/build-release.yml` | Passes the secrets and uploads the `macos-dmg` artifact. |
 
@@ -25,7 +30,8 @@ Gatekeeper) so PRs and forks keep building.
 
 Set these in **Settings → Secrets and variables → Actions** (repository or
 organization). All six are required for a signed+notarized build; if any is
-missing the build produces an unsigned `.dmg`.
+missing, a clean release tag fails and any other version produces an unsigned
+`.dmg`.
 
 | Secret | What it is |
 | --- | --- |

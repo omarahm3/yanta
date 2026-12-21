@@ -2,6 +2,7 @@
 package migration
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -9,9 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"yanta/internal/config"
 	"yanta/internal/git"
+	"yanta/internal/journal"
 	"yanta/internal/logger"
+	"yanta/internal/vault"
 )
 
 // ErrMigrationNeedsRestart wraps a migration failure that occurred AFTER the
@@ -74,6 +78,14 @@ func (s *Service) ValidateTargetDirectory(targetPath string) error {
 
 	if !info.IsDir() {
 		return fmt.Errorf("target path is not a directory")
+	}
+
+	currentInfo, err := os.Stat(currentAbs)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("accessing current data directory: %w", err)
+	}
+	if err == nil && os.SameFile(info, currentInfo) {
+		return fmt.Errorf("target directory is same as current data directory")
 	}
 
 	targetVaultPath := filepath.Join(absPath, "vault")
@@ -238,6 +250,10 @@ func (s *Service) MigrateData(targetPath string, strategy MigrationStrategy) err
 		hasTargetVault = true
 	}
 
+	if hasCurrentData && hasTargetVault && strategy == "" {
+		return fmt.Errorf("migration strategy required when both vaults exist")
+	}
+
 	// Close database before any operations
 	if s.database != nil {
 		logger.Info("closing database connection")
@@ -281,9 +297,7 @@ func (s *Service) migrateWithStrategy(currentDataDir, targetPath string, strateg
 	case StrategyMergeBoth:
 		return s.strategyMergeBoth(currentDataDir, targetPath)
 	default:
-		// Default to use_remote for backwards compatibility
-		logger.Info("no strategy specified, defaulting to use_remote")
-		return s.strategyUseRemote(currentDataDir, targetPath)
+		return fmt.Errorf("migration strategy required when both vaults exist, got %q", strategy)
 	}
 }
 
@@ -310,6 +324,22 @@ func (s *Service) strategyUseLocal(currentDataDir, targetPath string) error {
 	targetVaultPath := filepath.Join(targetPath, "vault")
 	backupPath := filepath.Join(targetPath, "vault.backup")
 
+	restoreBackup := func() error {
+		if _, err := os.Stat(backupPath); err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return fmt.Errorf("checking vault backup: %w", err)
+		}
+		if err := os.RemoveAll(targetVaultPath); err != nil {
+			return fmt.Errorf("removing partial target vault: %w", err)
+		}
+		if err := os.Rename(backupPath, targetVaultPath); err != nil {
+			return fmt.Errorf("restoring target vault backup: %w", err)
+		}
+		return nil
+	}
+
 	// Backup target vault
 	if _, err := os.Stat(targetVaultPath); err == nil {
 		logger.Infof("backing up target vault to %s", backupPath)
@@ -328,30 +358,140 @@ func (s *Service) strategyUseLocal(currentDataDir, targetPath string) error {
 	localVaultPath := filepath.Join(currentDataDir, "vault")
 	logger.Infof("copying local vault: %s -> %s", localVaultPath, targetVaultPath)
 	if err := s.copyDirectory(localVaultPath, targetVaultPath); err != nil {
-		// Attempt to restore backup
-		if _, err := os.Stat(backupPath); err == nil {
-			_ = os.RemoveAll(targetVaultPath)
-			_ = os.Rename(backupPath, targetVaultPath)
-		}
-		return fmt.Errorf("copying local vault: %w", err)
+		return errors.Join(fmt.Errorf("copying local vault: %w", err), restoreBackup())
 	}
 
-	// Verify integrity
 	logger.Info("verifying vault integrity")
 	if err := s.verifyIntegrity(localVaultPath, targetVaultPath); err != nil {
-		// Attempt to restore backup
-		if _, err := os.Stat(backupPath); err == nil {
-			_ = os.RemoveAll(targetVaultPath)
-			_ = os.Rename(backupPath, targetVaultPath)
-		}
-		return fmt.Errorf("integrity verification failed: %w", err)
+		return errors.Join(fmt.Errorf("integrity verification failed: %w", err), restoreBackup())
 	}
 
-	// Remove backup after successful copy
+	// Remove database in target (will be rebuilt from vault)
+	targetDBPath := filepath.Join(targetPath, "yanta.db")
+	if _, err := os.Stat(targetDBPath); err == nil {
+		logger.Info("removing existing database from target - will rebuild from vault files")
+		if err := os.Remove(targetDBPath); err != nil {
+			logger.Warnf("failed to remove existing database: %v", err)
+		}
+	}
+
+	if err := s.setupGitRepository(targetPath, currentDataDir); err != nil {
+		return errors.Join(err, restoreBackup())
+	}
+
 	if _, err := os.Stat(backupPath); err == nil {
 		logger.Info("removing vault backup after successful migration")
 		if err := os.RemoveAll(backupPath); err != nil {
 			logger.Warnf("failed to remove backup: %v", err)
+		}
+	}
+
+	return nil
+}
+
+// strategyMergeBoth merges the local vault into the target in two passes.
+// Pass 1 classifies every file without writing: files missing from the target
+// are queued for copy, byte-identical files are skipped, same-day journal files
+// are unioned by entry ID, a colliding .project.json keeps the target copy, and
+// any other differing file is a conflict. Conflicts abort before anything is
+// written. Pass 2 copies the queued files and writes the merged journals.
+func (s *Service) strategyMergeBoth(currentDataDir, targetPath string) error {
+	logger.Info("strategy: merge_both - merging local files into target")
+
+	localVaultPath := filepath.Join(currentDataDir, "vault")
+	targetVaultPath := filepath.Join(targetPath, "vault")
+
+	localVault, err := vault.New(vault.Config{RootPath: localVaultPath})
+	if err != nil {
+		return fmt.Errorf("opening local vault: %w", err)
+	}
+	targetVault, err := vault.New(vault.Config{RootPath: targetVaultPath})
+	if err != nil {
+		return fmt.Errorf("opening target vault: %w", err)
+	}
+	localJournals := journal.NewStore(localVault)
+	targetJournals := journal.NewStore(targetVault)
+
+	type mergedJournal struct {
+		alias, date string
+		file        *journal.JournalFile
+	}
+	var copies []string
+	var journals []mergedJournal
+	var conflicts []string
+
+	err = filepath.Walk(localVaultPath, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+
+		relPath, err := filepath.Rel(localVaultPath, path)
+		if err != nil {
+			return err
+		}
+		targetFilePath := filepath.Join(targetVaultPath, relPath)
+
+		targetData, err := os.ReadFile(targetFilePath)
+		if os.IsNotExist(err) {
+			copies = append(copies, relPath)
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading target file %s: %w", relPath, err)
+		}
+		localData, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("reading local file %s: %w", relPath, err)
+		}
+		if bytes.Equal(localData, targetData) {
+			return nil
+		}
+
+		if alias, date, ok := journalTarget(relPath); ok {
+			targetFile, err := targetJournals.ReadFile(alias, date)
+			if err != nil {
+				return fmt.Errorf("reading target journal %s: %w", relPath, err)
+			}
+			localFile, err := localJournals.ReadFile(alias, date)
+			if err != nil {
+				return fmt.Errorf("reading local journal %s: %w", relPath, err)
+			}
+			journals = append(journals, mergedJournal{alias: alias, date: date, file: journal.MergeFiles(targetFile, localFile)})
+			return nil
+		}
+
+		if filepath.Base(relPath) == ".project.json" {
+			logger.Infof("merge_both: keeping target project metadata %s", relPath)
+			return nil
+		}
+
+		conflicts = append(conflicts, relPath)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("comparing vaults: %w", err)
+	}
+	if len(conflicts) > 0 {
+		return fmt.Errorf("merge_both: %d file(s) differ between local and target vault (%s); choose use_local or use_remote",
+			len(conflicts), strings.Join(conflicts, ", "))
+	}
+
+	for _, relPath := range copies {
+		src := filepath.Join(localVaultPath, relPath)
+		dst := filepath.Join(targetVaultPath, relPath)
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return fmt.Errorf("creating parent directory for %s: %w", relPath, err)
+		}
+		if err := s.copyFile(src, dst); err != nil {
+			return fmt.Errorf("copying file %s: %w", relPath, err)
+		}
+	}
+	for _, j := range journals {
+		if err := targetJournals.WriteFile(j.alias, j.date, j.file); err != nil {
+			return fmt.Errorf("writing merged journal %s/%s: %w", j.alias, j.date, err)
 		}
 	}
 
@@ -367,68 +507,18 @@ func (s *Service) strategyUseLocal(currentDataDir, targetPath string) error {
 	return s.setupGitRepository(targetPath, currentDataDir)
 }
 
-// strategyMergeBoth copies local files that don't exist in target.
-func (s *Service) strategyMergeBoth(currentDataDir, targetPath string) error {
-	logger.Info("strategy: merge_both - merging local files into target")
-
-	localVaultPath := filepath.Join(currentDataDir, "vault")
-	targetVaultPath := filepath.Join(targetPath, "vault")
-
-	// Walk local vault and copy files that don't exist in target
-	err := filepath.Walk(localVaultPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Get relative path from vault root
-		relPath, err := filepath.Rel(localVaultPath, path)
-		if err != nil {
-			return err
-		}
-
-		targetFilePath := filepath.Join(targetVaultPath, relPath)
-
-		if info.IsDir() {
-			// Create directory if it doesn't exist
-			if _, err := os.Stat(targetFilePath); os.IsNotExist(err) {
-				logger.Debugf("creating directory: %s", targetFilePath)
-				if err := os.MkdirAll(targetFilePath, info.Mode()); err != nil {
-					return fmt.Errorf("creating directory %s: %w", targetFilePath, err)
-				}
-			}
-		} else {
-			// Copy file only if it doesn't exist in target
-			if _, err := os.Stat(targetFilePath); os.IsNotExist(err) {
-				logger.Debugf("copying file: %s -> %s", path, targetFilePath)
-				// Ensure parent directory exists
-				parentDir := filepath.Dir(targetFilePath)
-				if err := os.MkdirAll(parentDir, 0755); err != nil {
-					return fmt.Errorf("creating parent directory: %w", err)
-				}
-				if err := s.copyFile(path, targetFilePath); err != nil {
-					return fmt.Errorf("copying file %s: %w", path, err)
-				}
-			} else {
-				logger.Debugf("skipping existing file: %s", targetFilePath)
-			}
-		}
-
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("merging vaults: %w", err)
+// journalTarget reports whether a vault-relative path is a journal day file
+// (projects/{alias}/journal/{YYYY-MM-DD}.json) and returns its alias and date.
+func journalTarget(relPath string) (alias, date string, ok bool) {
+	parts := strings.Split(filepath.ToSlash(relPath), "/")
+	if len(parts) != 4 || parts[0] != "projects" || parts[2] != "journal" || !strings.HasSuffix(parts[3], ".json") {
+		return "", "", false
 	}
-
-	// Remove database in target (will be rebuilt from vault)
-	targetDBPath := filepath.Join(targetPath, "yanta.db")
-	if _, err := os.Stat(targetDBPath); err == nil {
-		logger.Info("removing existing database from target - will rebuild from vault files")
-		if err := os.Remove(targetDBPath); err != nil {
-			logger.Warnf("failed to remove existing database: %v", err)
-		}
+	date = strings.TrimSuffix(parts[3], ".json")
+	if journal.ValidateDate(date) != nil {
+		return "", "", false
 	}
-
-	return s.setupGitRepository(targetPath, currentDataDir)
+	return parts[1], date, true
 }
 
 func (s *Service) migrateExistingData(currentDataDir, targetPath string) error {
@@ -446,12 +536,14 @@ func (s *Service) migrateExistingData(currentDataDir, targetPath string) error {
 		if _, err := os.Stat(vaultSrc); err == nil {
 			logger.Infof("copying vault: %s -> %s", vaultSrc, targetVaultPath)
 			if err := s.copyDirectory(vaultSrc, targetVaultPath); err != nil {
+				_ = os.RemoveAll(targetVaultPath)
 				_ = s.rollback(targetPath, currentDataDir)
 				return fmt.Errorf("copying vault data: %w", err)
 			}
 
 			logger.Info("verifying vault integrity")
 			if err := s.verifyIntegrity(vaultSrc, targetVaultPath); err != nil {
+				_ = os.RemoveAll(targetVaultPath)
 				_ = s.rollback(targetPath, currentDataDir)
 				return fmt.Errorf("integrity verification failed: %w", err)
 			}
@@ -468,7 +560,13 @@ func (s *Service) migrateExistingData(currentDataDir, targetPath string) error {
 		}
 	}
 
-	return s.setupGitRepository(targetPath, currentDataDir)
+	if err := s.setupGitRepository(targetPath, currentDataDir); err != nil {
+		if !targetHasVault {
+			_ = os.RemoveAll(targetVaultPath)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *Service) initializeWithExistingVault(targetPath string) error {
@@ -535,6 +633,18 @@ func (s *Service) setupGitRepository(targetPath, originalDataDir string) error {
 		"",
 		"# Logs",
 		"*.log",
+		"",
+		"# Atomic-write temp files",
+		"*.tmp",
+		".tmp-doc-*.json",
+		"",
+		"# App-root secrets and runtime state (never synced)",
+		"/mcp-token",
+		"/mcp.json",
+		"/config.toml",
+		"/logs/",
+		"/crashes/",
+		"/plugins/",
 	}
 	if err := s.gitService.CreateGitIgnore(targetPath, patterns); err != nil {
 		if originalDataDir != "" {
@@ -681,13 +791,12 @@ func fileSizes(dir string) (map[string]int64, error) {
 	return files, err
 }
 
+// rollback restores the original data directory in config and removes the
+// rebuildable target database. It never deletes vault data: a target vault may
+// be the user's pre-existing clone, so the caller that created a vault cleans
+// up its own copy.
 func (s *Service) rollback(targetPath, originalDataDir string) error {
 	logger.Warnf("rolling back migration from %s", targetPath)
-
-	vaultPath := filepath.Join(targetPath, "vault")
-	if err := os.RemoveAll(vaultPath); err != nil {
-		logger.Errorf("failed to remove vault during rollback: %v", err)
-	}
 
 	dbPath := filepath.Join(targetPath, "yanta.db")
 	if err := os.Remove(dbPath); err != nil && !os.IsNotExist(err) {

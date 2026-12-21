@@ -3,6 +3,7 @@ package journal
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -455,5 +456,48 @@ func TestStore_PreservesTimestamps(t *testing.T) {
 	}
 	if !readFile.Meta.Updated.Equal(updated) {
 		t.Errorf("updated mismatch: expected %v, got %v", updated, readFile.Meta.Updated)
+	}
+}
+
+func TestStore_WriteFile_DoesNotFollowSymlinkedTemp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on Windows")
+	}
+	v, tmpDir := setupTestVault(t)
+	defer cleanupTestVault(tmpDir)
+	store := NewStore(v)
+	date := "2026-12-20"
+
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("ORIGINAL"), 0o644); err != nil {
+		t.Fatalf("write victim: %v", err)
+	}
+	absPath := store.GetAbsolutePath("@work", date)
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(victim, absPath+".tmp"); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	file := NewJournalFile("@work", date)
+	file.AppendEntry(NewJournalEntry("quick capture", nil))
+	if err := store.WriteFile("@work", date, file); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	got, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatalf("read victim: %v", err)
+	}
+	if string(got) != "ORIGINAL" {
+		t.Errorf("victim overwritten: %q", got)
+	}
+	readBack, err := store.ReadFile("@work", date)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if len(readBack.Entries) != 1 || readBack.Entries[0].Content != "quick capture" {
+		t.Errorf("unexpected entries: %+v", readBack.Entries)
 	}
 }

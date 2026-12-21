@@ -95,6 +95,7 @@ const JournalComponent: React.FC<JournalProps> = ({
 				sidebarSections={sidebarSections}
 				currentPage="journal"
 				onRegisterToggleSidebar={onRegisterToggleSidebar}
+				hasSelection={selectedIds.size > 0}
 			>
 				<div className={cn("flex flex-col h-full", className)}>
 					{/* Date picker */}
@@ -166,7 +167,6 @@ const JournalComponent: React.FC<JournalProps> = ({
 														transform: `translateY(${virtualRow.start}px)`,
 													}}
 													role="listitem"
-													aria-selected={isSelected}
 													tabIndex={isHighlighted ? 0 : -1}
 													onFocus={() => controller.setHighlightedIndex(index)}
 												>
@@ -192,7 +192,6 @@ const JournalComponent: React.FC<JournalProps> = ({
 												<div
 													key={entry.id}
 													role="listitem"
-													aria-selected={isSelected}
 													tabIndex={isHighlighted ? 0 : -1}
 													onFocus={() => controller.setHighlightedIndex(index)}
 												>

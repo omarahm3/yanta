@@ -202,7 +202,7 @@ describe("useQuickCapture", () => {
 			await result.current.save();
 		});
 
-		expect(mockLocalStorage.setItem).toHaveBeenCalledWith("yanta:lastProject", "@work");
+		expect(mockLocalStorage.setItem).toHaveBeenCalledWith("yanta:lastProject:test", "@work");
 	});
 
 	it("handles save error", async () => {
@@ -258,6 +258,38 @@ describe("useQuickCapture", () => {
 
 		expect(result.current.content).toBe("");
 		expect(result.current.tags).toEqual([]);
+	});
+
+	it("keeps text typed while the save is in flight", async () => {
+		const { AppendEntry } = await import("../../../bindings/yanta/internal/journal/wailsservice");
+		const mockAppendEntry = AppendEntry as ReturnType<typeof vi.fn>;
+		let resolveSave: (v: unknown) => void = () => {};
+		mockAppendEntry.mockReturnValue(
+			new Promise((resolve) => {
+				resolveSave = resolve;
+			}),
+		);
+
+		const { result } = renderHook(() => useQuickCapture());
+
+		act(() => {
+			result.current.setContent("first");
+			result.current.setSelectedProject("project");
+		});
+
+		const pendingSave = result.current.save();
+
+		act(() => {
+			result.current.setContent("first second thought #idea");
+		});
+
+		await act(async () => {
+			resolveSave({ id: "x" });
+			await pendingSave;
+		});
+
+		expect(result.current.content).toBe("second thought #idea");
+		expect(result.current.tags).toEqual(["idea"]);
 	});
 
 	it("blocks re-entry while saving", async () => {

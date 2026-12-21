@@ -33,7 +33,6 @@ export interface MergedTimeouts {
 	welcomeDelayMs: number;
 	savePersistenceDebounceMs: number;
 	searchDebounceMs: number;
-	documentPickerFilterDebounceMs: number;
 	focusRestoreMs: number;
 	gitErrorDismissMs: number;
 	helpAnnounceDelayMs: number;
@@ -179,6 +178,14 @@ interface PreferencesState {
 	getMergedConfig: () => MergedConfig;
 }
 
+let writeChain: Promise<void> = Promise.resolve();
+
+function enqueueWrite(work: () => Promise<void>): Promise<void> {
+	const run = writeChain.catch(() => {}).then(work);
+	writeChain = run;
+	return run;
+}
+
 export const usePreferencesStore = create<PreferencesState>((set, get) => ({
 	overrides: null,
 	isLoading: true,
@@ -193,88 +200,94 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
 		}
 	},
 
-	saveOverrides: async (newOverrides: PreferencesOverrides) => {
-		try {
-			// Merge with existing so we don't wipe other sections
-			const existing = get().overrides ?? {};
-			const mergedShortcuts: PreferencesOverrides["shortcuts"] = {};
-			for (const group of [
-				"global",
-				"sidebar",
-				"document",
-				"dashboard",
-				"journal",
-				"projects",
-				"quickCapture",
-				"settings",
-				"commandLine",
-				"search",
-				"pane",
-			] as const) {
-				const existingGroup = existing.shortcuts?.[group];
-				const newGroup = newOverrides.shortcuts?.[group];
-				if (newGroup && Object.keys(newGroup).length > 0) {
-					mergedShortcuts[group] = { ...existingGroup, ...newGroup };
-				} else if (existingGroup) {
-					mergedShortcuts[group] = existingGroup;
+	saveOverrides: (newOverrides: PreferencesOverrides) =>
+		enqueueWrite(async () => {
+			try {
+				const existing = get().overrides;
+				if (!existing) {
+					throw new Error("Preferences not loaded; refusing to overwrite stored preferences");
 				}
-			}
-			const mergedPlugins: PreferencesOverrides["plugins"] = { ...existing.plugins };
-			if (newOverrides.plugins && typeof newOverrides.plugins === "object") {
-				for (const [pluginId, pluginConfig] of Object.entries(newOverrides.plugins)) {
-					if (pluginConfig && typeof pluginConfig === "object") {
-						mergedPlugins[pluginId] = {
-							...mergedPlugins[pluginId],
-							...pluginConfig,
-						};
+				const mergedShortcuts: PreferencesOverrides["shortcuts"] = {};
+				for (const group of [
+					"global",
+					"sidebar",
+					"document",
+					"dashboard",
+					"journal",
+					"projects",
+					"quickCapture",
+					"settings",
+					"commandLine",
+					"search",
+					"pane",
+				] as const) {
+					const existingGroup = existing.shortcuts?.[group];
+					const newGroup = newOverrides.shortcuts?.[group];
+					if (newGroup && Object.keys(newGroup).length > 0) {
+						mergedShortcuts[group] = { ...existingGroup, ...newGroup };
+					} else if (existingGroup) {
+						mergedShortcuts[group] = existingGroup;
 					}
 				}
+				const mergedPlugins: PreferencesOverrides["plugins"] = { ...existing.plugins };
+				if (newOverrides.plugins && typeof newOverrides.plugins === "object") {
+					for (const [pluginId, pluginConfig] of Object.entries(newOverrides.plugins)) {
+						if (pluginConfig && typeof pluginConfig === "object") {
+							mergedPlugins[pluginId] = {
+								...mergedPlugins[pluginId],
+								...pluginConfig,
+							};
+						}
+					}
+				}
+				const merged: PreferencesOverrides = {
+					timeouts: { ...existing.timeouts, ...newOverrides.timeouts },
+					shortcuts: Object.keys(mergedShortcuts).length > 0 ? mergedShortcuts : undefined,
+					layout: { ...existing.layout, ...newOverrides.layout },
+					graphics: { ...existing.graphics, ...newOverrides.graphics },
+					appearance: { ...existing.appearance, ...newOverrides.appearance },
+					editor: { ...existing.editor, ...newOverrides.editor },
+					plugins: Object.keys(mergedPlugins).length > 0 ? mergedPlugins : undefined,
+				};
+				await setPreferencesOverrides(merged);
+				set({ overrides: merged });
+			} catch (err) {
+				BackendLogger.error("[preferences.store] Failed to save:", err);
+				throw err;
 			}
-			const merged: PreferencesOverrides = {
-				timeouts: { ...existing.timeouts, ...newOverrides.timeouts },
-				shortcuts: Object.keys(mergedShortcuts).length > 0 ? mergedShortcuts : undefined,
-				layout: { ...existing.layout, ...newOverrides.layout },
-				graphics: { ...existing.graphics, ...newOverrides.graphics },
-				appearance: { ...existing.appearance, ...newOverrides.appearance },
-				editor: { ...existing.editor, ...newOverrides.editor },
-				general: { ...existing.general, ...newOverrides.general },
-				plugins: Object.keys(mergedPlugins).length > 0 ? mergedPlugins : undefined,
-			};
-			await setPreferencesOverrides(merged);
-			set({ overrides: merged });
-		} catch (err) {
-			BackendLogger.error("[preferences.store] Failed to save:", err);
-			throw err;
-		}
-	},
+		}),
 
-	deleteShortcutOverride: async (group: string, key: string) => {
-		try {
-			const existing = get().overrides ?? {};
-			const groupKey = group as keyof NonNullable<PreferencesOverrides["shortcuts"]>;
-			const existingGroup = existing.shortcuts?.[groupKey];
-			if (!existingGroup || !(key in existingGroup)) {
-				return; // Nothing to delete
+	deleteShortcutOverride: (group: string, key: string) =>
+		enqueueWrite(async () => {
+			try {
+				const existing = get().overrides;
+				if (!existing) {
+					throw new Error("Preferences not loaded; refusing to overwrite stored preferences");
+				}
+				const groupKey = group as keyof NonNullable<PreferencesOverrides["shortcuts"]>;
+				const existingGroup = existing.shortcuts?.[groupKey];
+				if (!existingGroup || !(key in existingGroup)) {
+					return; // Nothing to delete
+				}
+				const updatedGroup = { ...existingGroup };
+				delete updatedGroup[key];
+				const updatedShortcuts = { ...existing.shortcuts };
+				if (Object.keys(updatedGroup).length === 0) {
+					delete updatedShortcuts[groupKey];
+				} else {
+					updatedShortcuts[groupKey] = updatedGroup;
+				}
+				const updated: PreferencesOverrides = {
+					...existing,
+					shortcuts: Object.keys(updatedShortcuts).length > 0 ? updatedShortcuts : undefined,
+				};
+				await setPreferencesOverrides(updated);
+				set({ overrides: updated });
+			} catch (err) {
+				BackendLogger.error("[preferences.store] Failed to delete shortcut override:", err);
+				throw err;
 			}
-			const updatedGroup = { ...existingGroup };
-			delete updatedGroup[key];
-			const updatedShortcuts = { ...existing.shortcuts };
-			if (Object.keys(updatedGroup).length === 0) {
-				delete updatedShortcuts[groupKey];
-			} else {
-				updatedShortcuts[groupKey] = updatedGroup;
-			}
-			const updated: PreferencesOverrides = {
-				...existing,
-				shortcuts: Object.keys(updatedShortcuts).length > 0 ? updatedShortcuts : undefined,
-			};
-			await setPreferencesOverrides(updated);
-			set({ overrides: updated });
-		} catch (err) {
-			BackendLogger.error("[preferences.store] Failed to delete shortcut override:", err);
-			throw err;
-		}
-	},
+		}),
 
 	getMergedConfig: () => {
 		const { overrides } = get();

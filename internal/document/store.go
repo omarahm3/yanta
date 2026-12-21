@@ -3,7 +3,9 @@ package document
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"yanta/internal/project"
 )
@@ -38,6 +40,8 @@ type GetFilters struct {
 	OrderByUpdated bool
 	// Limit caps the number of rows returned; 0 means no limit.
 	Limit int
+	// Offset skips that many rows before returning; 0 means none.
+	Offset int
 }
 
 func NewStore(db *sql.DB) *Store {
@@ -202,6 +206,12 @@ func (s *Store) SoftDeleteByProjectTx(ctx context.Context, tx *sql.Tx, projectAl
 	return s.softDeleteByProject(ctx, tx, projectAlias)
 }
 
+// ListPathsArchivedWithProject returns the documents a project delete archived:
+// those whose deleted_at equals the project's own deleted_at.
+func (s *Store) ListPathsArchivedWithProject(ctx context.Context, projectAlias string) ([]string, error) {
+	return s.listPathsArchivedWithProject(ctx, s.db, projectAlias)
+}
+
 func boolToInt(b bool) int {
 	if b {
 		return 1
@@ -228,12 +238,11 @@ func (s *Store) create(ctx context.Context, qe queryExecer, d *Document) (*Docum
 	}
 
 	query := `
-		INSERT INTO doc (path, project_alias, title, kind, mtime_ns, size_bytes, has_code, has_images, has_links)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		RETURNING created_at, updated_at;
+		INSERT INTO doc (path, project_alias, title, kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`
 
-	err := qe.QueryRowContext(ctx, query, d.Path, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks)).Scan(&d.CreatedAt, &d.UpdatedAt)
+	_, err := qe.ExecContext(ctx, query, d.Path, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks), d.CreatedAt, d.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create document: %w", err)
 	}
@@ -347,7 +356,8 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 	}
 
 	query := `
-		SELECT path, project_alias, COALESCE(title, ''), kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at, COALESCE(deleted_at, '')
+		SELECT path, project_alias, COALESCE(title, ''), kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at, COALESCE(deleted_at, ''),
+		       COALESCE((SELECT GROUP_CONCAT(dt.tag, ' ') FROM doc_tag dt WHERE dt.path = doc.path), '')
 		FROM doc
 	`
 
@@ -361,9 +371,16 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 		query += " ORDER BY created_at DESC"
 	}
 
-	if filters.Limit > 0 {
+	switch {
+	case filters.Limit > 0:
 		query += " LIMIT ?"
 		args = append(args, filters.Limit)
+	case filters.Offset > 0:
+		query += " LIMIT -1"
+	}
+	if filters.Offset > 0 {
+		query += " OFFSET ?"
+		args = append(args, filters.Offset)
 	}
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -376,6 +393,7 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 	for rows.Next() {
 		d := new(Document)
 		var hasCodeInt, hasImagesInt, hasLinksInt int
+		var tags string
 		err := rows.Scan(
 			&d.Path,
 			&d.ProjectAlias,
@@ -389,6 +407,7 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 			&d.CreatedAt,
 			&d.UpdatedAt,
 			&d.DeletedAt,
+			&tags,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan document row: %w", err)
@@ -397,6 +416,9 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 		d.HasCode = intToBool(hasCodeInt)
 		d.HasImages = intToBool(hasImagesInt)
 		d.HasLinks = intToBool(hasLinksInt)
+		// Tags match [a-z0-9_-], so a space is a safe GROUP_CONCAT separator.
+		d.Tags = strings.Fields(tags)
+		slices.Sort(d.Tags)
 
 		documents = append(documents, d)
 	}
@@ -405,39 +427,7 @@ func (s *Store) get(ctx context.Context, q queryer, filters *GetFilters) ([]*Doc
 		return nil, fmt.Errorf("error iterating document rows: %w", err)
 	}
 
-	for _, doc := range documents {
-		tags, err := s.getDocumentTags(ctx, q, doc.Path)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get tags for document %s: %w", doc.Path, err)
-		}
-		doc.Tags = tags
-	}
-
 	return documents, nil
-}
-
-func (s *Store) getDocumentTags(ctx context.Context, q queryer, docPath string) ([]string, error) {
-	query := `SELECT tag FROM doc_tag WHERE path = ? ORDER BY tag`
-	rows, err := q.QueryContext(ctx, query, docPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query tags: %w", err)
-	}
-	defer rows.Close()
-
-	tags := make([]string, 0)
-	for rows.Next() {
-		var tag string
-		if err := rows.Scan(&tag); err != nil {
-			return nil, fmt.Errorf("failed to scan tag: %w", err)
-		}
-		tags = append(tags, tag)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating tag rows: %w", err)
-	}
-
-	return tags, nil
 }
 
 func (s *Store) update(ctx context.Context, qe queryExecer, d *Document) (*Document, error) {
@@ -456,14 +446,14 @@ func (s *Store) update(ctx context.Context, qe queryExecer, d *Document) (*Docum
 
 	query := `
 		UPDATE doc
-		SET project_alias = ?, title = ?, kind = ?, mtime_ns = ?, size_bytes = ?, has_code = ?, has_images = ?, has_links = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
-		WHERE path = ? AND deleted_at IS NULL
+		SET project_alias = ?, title = ?, kind = ?, mtime_ns = ?, size_bytes = ?, has_code = ?, has_images = ?, has_links = ?, created_at = ?, updated_at = ?
+		WHERE path = ?
 		RETURNING path, project_alias, title, kind, mtime_ns, size_bytes, has_code, has_images, has_links, created_at, updated_at, COALESCE(deleted_at, '');
 	`
 
 	updatedDocument := &Document{}
 	var hasCodeInt, hasImagesInt, hasLinksInt int
-	err := qe.QueryRowContext(ctx, query, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks), d.Path).Scan(
+	err := qe.QueryRowContext(ctx, query, d.ProjectAlias, d.Title, kind, d.ModificationTime, d.Size, boolToInt(d.HasCode), boolToInt(d.HasImages), boolToInt(d.HasLinks), d.CreatedAt, d.UpdatedAt, d.Path).Scan(
 		&updatedDocument.Path,
 		&updatedDocument.ProjectAlias,
 		&updatedDocument.Title,
@@ -567,16 +557,54 @@ func (s *Store) softDeleteByProject(ctx context.Context, qe queryExecer, project
 		return fmt.Errorf("invalid project alias: %w", err)
 	}
 
+	var projectDeletedAt sql.NullString
+	err := qe.QueryRowContext(ctx, `SELECT deleted_at FROM project WHERE alias = ?`, projectAlias).Scan(&projectDeletedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading project deleted_at: %w", err)
+	}
+	if !projectDeletedAt.Valid {
+		return fmt.Errorf("project %s is not archived", projectAlias)
+	}
+
 	query := `
 		UPDATE doc
-		SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+		SET deleted_at = ?
 		WHERE project_alias = ? AND deleted_at IS NULL;
 	`
 
-	_, err := qe.ExecContext(ctx, query, projectAlias)
-	if err != nil {
+	if _, err := qe.ExecContext(ctx, query, projectDeletedAt.String, projectAlias); err != nil {
 		return fmt.Errorf("failed to soft delete documents by project: %w", err)
 	}
 
 	return nil
+}
+
+func (s *Store) listPathsArchivedWithProject(ctx context.Context, q queryer, projectAlias string) ([]string, error) {
+	query := `
+		SELECT doc.path
+		FROM doc
+		JOIN project ON project.alias = doc.project_alias
+		WHERE doc.project_alias = ? AND doc.deleted_at = project.deleted_at
+		ORDER BY doc.path;
+	`
+
+	rows, err := q.QueryContext(ctx, query, projectAlias)
+	if err != nil {
+		return nil, fmt.Errorf("listing documents archived with project: %w", err)
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("scanning document path: %w", err)
+		}
+		paths = append(paths, path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating document paths: %w", err)
+	}
+
+	return paths, nil
 }

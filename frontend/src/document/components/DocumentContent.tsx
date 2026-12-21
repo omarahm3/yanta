@@ -19,6 +19,8 @@ export interface DocumentContentProps {
 	currentProject: Project | undefined;
 	/** Path of the current document — used for pinning and breadcrumbs */
 	documentPath?: string;
+	/** Project the document belongs to; asset uploads go here, not to the current project. */
+	documentProjectAlias?: string;
 	/** Title of the current document — used for breadcrumbs and pin label */
 	documentTitle?: string;
 	formData: {
@@ -28,8 +30,8 @@ export interface DocumentContentProps {
 		scene?: ExcalidrawScene;
 		assets?: Record<string, string>;
 	};
-	/** Bumped on reload-from-disk to force a CanvasEditor remount. */
-	reloadNonce?: number;
+	/** Bumped by every form (re)initialization; remounts the editors with the loaded content. */
+	formGeneration: number;
 	isEditMode: boolean;
 	isLoading: boolean;
 	isArchived?: boolean;
@@ -58,6 +60,8 @@ export interface DocumentContentProps {
 	hasConflict?: boolean;
 	onReloadFromDisk?: () => void;
 	onKeepMine?: () => void;
+	isDeletedOnDisk?: boolean;
+	onRecreate?: () => void;
 	/** Ref to the find bar for external refocus/seed control. */
 	findBarRef?: React.RefObject<{ setQuery: (q: string) => void; focusInput: () => void } | null>;
 	/** Whether the document outline panel is open. */
@@ -103,9 +107,10 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 		sidebarSections,
 		currentProject,
 		documentPath,
+		documentProjectAlias,
 		documentTitle,
 		formData,
-		reloadNonce,
+		formGeneration,
 		isEditMode,
 		isLoading,
 		isArchived = false,
@@ -124,6 +129,8 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 		hasConflict = false,
 		onReloadFromDisk,
 		onKeepMine,
+		isDeletedOnDisk = false,
+		onRecreate,
 		findBarRef: externalFindBarRef,
 		isOutlineOpen = false,
 		onCloseOutline,
@@ -225,7 +232,12 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 							</div>
 						)}
 						{hasConflict && (
-							<ConflictBanner onKeepMine={onKeepMine} onReloadFromDisk={onReloadFromDisk} />
+							<ConflictBanner
+								onKeepMine={onKeepMine}
+								onReloadFromDisk={onReloadFromDisk}
+								deleted={isDeletedOnDisk}
+								onRecreate={onRecreate}
+							/>
 						)}
 						<DocumentEditorForm
 							title={documentTitle ?? ""}
@@ -233,8 +245,8 @@ export const DocumentContent: React.FC<DocumentContentProps> = React.memo(
 							tags={formData.tags}
 							kind={formData.kind}
 							scene={formData.scene}
-							reloadNonce={reloadNonce}
-							projectAlias={currentProject?.alias || ""}
+							formGeneration={formGeneration}
+							projectAlias={documentProjectAlias ?? ""}
 							isEditMode={isEditMode}
 							isLoading={isLoading}
 							isReadOnly={isArchived}

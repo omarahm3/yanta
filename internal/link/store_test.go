@@ -3,6 +3,7 @@ package link
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"yanta/internal/testutil"
 )
@@ -54,6 +55,39 @@ func TestStore_AddLinks(t *testing.T) {
 
 	if count != 2 {
 		t.Errorf("expected 2 links, got %d", count)
+	}
+}
+
+func TestStore_AddLinks_ManyLinks(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, db)
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	docPath := "projects/@test/doc-001.json"
+	insertTestDoc(t, db, docPath)
+
+	const n = 12000
+	links := make([]*Link, 0, n)
+	for i := range n {
+		l, err := New(fmt.Sprintf("https://example.com/%d", i))
+		if err != nil {
+			t.Fatalf("New() error: %v", err)
+		}
+		links = append(links, l)
+	}
+
+	if err := store.AddLinks(ctx, docPath, links); err != nil {
+		t.Fatalf("AddLinks() error: %v", err)
+	}
+
+	count, err := store.CountDocumentLinks(ctx, docPath)
+	if err != nil {
+		t.Fatalf("CountDocumentLinks() error: %v", err)
+	}
+	if count != n {
+		t.Errorf("expected %d links, got %d", n, count)
 	}
 }
 

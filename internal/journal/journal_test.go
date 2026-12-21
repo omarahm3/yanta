@@ -350,3 +350,41 @@ func TestTodayDate(t *testing.T) {
 		t.Errorf("expected %q, got %q", expected, date)
 	}
 }
+
+func TestMergeFiles(t *testing.T) {
+	base := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	target := &JournalFile{
+		Meta: JournalMeta{Project: "@personal", Date: "2026-12-20", Created: base, Updated: base.Add(time.Hour)},
+		Entries: []JournalEntry{
+			{ID: "shared", Content: "target copy", Created: base.Add(2 * time.Minute)},
+			{ID: "b", Content: "from target", Created: base.Add(3 * time.Minute)},
+		},
+	}
+	local := &JournalFile{
+		Meta: JournalMeta{Project: "@personal", Date: "2026-12-20", Created: base, Updated: base.Add(2 * time.Hour)},
+		Entries: []JournalEntry{
+			{ID: "a", Content: "from local", Created: base.Add(time.Minute)},
+			{ID: "shared", Content: "local copy", Created: base.Add(2 * time.Minute), Deleted: true},
+		},
+	}
+
+	merged := MergeFiles(target, local)
+
+	var ids []string
+	for _, e := range merged.Entries {
+		ids = append(ids, e.ID)
+	}
+	if strings.Join(ids, ",") != "a,shared,b" {
+		t.Fatalf("expected entries a,shared,b sorted by created, got %v", ids)
+	}
+	shared := merged.GetEntry("shared")
+	if shared.Content != "target copy" || !shared.Deleted {
+		t.Errorf("expected target content with local deletion kept, got %+v", *shared)
+	}
+	if !merged.Meta.Updated.Equal(local.Meta.Updated) {
+		t.Errorf("expected later updated timestamp %v, got %v", local.Meta.Updated, merged.Meta.Updated)
+	}
+	if len(target.Entries) != 2 || target.Entries[0].Deleted {
+		t.Errorf("MergeFiles must not mutate its inputs, target is now %+v", target.Entries)
+	}
+}

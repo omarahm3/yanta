@@ -159,7 +159,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
 									{shortcutKeys.map((key, index) => (
 										<React.Fragment key={key}>
 											{index > 0 && <span className="text-text-dim text-xs">+</span>}
-											<kbd className="bg-glass-bg/30 backdrop-blur-sm border border-glass-border rounded px-1.5 py-0.5 text-xs font-mono text-cyan">
+											<kbd className="bg-glass-bg/30 backdrop-blur-sm border border-glass-border rounded px-1.5 py-0.5 text-xs font-mono text-accent">
 												{key}
 											</kbd>
 										</React.Fragment>

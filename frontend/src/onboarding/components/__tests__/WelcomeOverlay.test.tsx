@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useDialogStore } from "../../../shared/stores/dialog.store";
 import { useOnboardingStore } from "../../../shared/stores/onboarding.store";
 import { WelcomeOverlay } from "../WelcomeOverlay";
 
@@ -9,6 +10,7 @@ describe("WelcomeOverlay", () => {
 	beforeEach(() => {
 		localStorage.clear();
 		useOnboardingStore.setState({ onboardingData: null });
+		useDialogStore.getState().reset();
 		vi.useFakeTimers();
 	});
 
@@ -128,10 +130,8 @@ describe("WelcomeOverlay", () => {
 				vi.advanceTimersByTime(500);
 			});
 
-			const dialog = screen.getByRole("dialog");
-			expect(dialog).toHaveAttribute("aria-modal", "true");
-			expect(dialog).toHaveAttribute("aria-labelledby", "welcome-title");
-			expect(dialog).toHaveAttribute("aria-describedby", "welcome-description");
+			const dialog = screen.getByRole("dialog", { name: "Welcome to YANTA" });
+			expect(dialog).toHaveAccessibleDescription("Your keyboard-first note-taking companion");
 		});
 
 		it("focuses the dismiss button when overlay appears", () => {
@@ -139,11 +139,6 @@ describe("WelcomeOverlay", () => {
 
 			act(() => {
 				vi.advanceTimersByTime(500);
-			});
-
-			// Focus happens after an additional timeout (focusRestoreMs)
-			act(() => {
-				vi.advanceTimersByTime(100);
 			});
 
 			const button = screen.getByTestId("welcome-dismiss-button");
@@ -166,18 +161,35 @@ describe("WelcomeOverlay", () => {
 			expect(screen.queryByTestId("welcome-overlay")).not.toBeInTheDocument();
 		});
 
-		it("dismisses when pressing Enter", () => {
+		it("does not dismiss on Enter targeted outside the card", () => {
+			render(
+				<>
+					<button type="button">outside</button>
+					<WelcomeOverlay />
+				</>,
+			);
+
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+
+			fireEvent.keyDown(screen.getByText("outside"), { key: "Enter" });
+
+			expect(screen.getByTestId("welcome-overlay")).toBeInTheDocument();
+		});
+
+		it("registers exactly one open dialog while shown", () => {
 			render(<WelcomeOverlay />);
 
 			act(() => {
 				vi.advanceTimersByTime(500);
 			});
 
-			expect(screen.getByTestId("welcome-overlay")).toBeInTheDocument();
+			expect(useDialogStore.getState().openCount).toBe(1);
 
-			fireEvent.keyDown(window, { key: "Enter" });
+			fireEvent.click(screen.getByTestId("welcome-dismiss-button"));
 
-			expect(screen.queryByTestId("welcome-overlay")).not.toBeInTheDocument();
+			expect(useDialogStore.getState().openCount).toBe(0);
 		});
 
 		it("dismisses when pressing Escape", () => {
@@ -189,7 +201,7 @@ describe("WelcomeOverlay", () => {
 
 			expect(screen.getByTestId("welcome-overlay")).toBeInTheDocument();
 
-			fireEvent.keyDown(window, { key: "Escape" });
+			fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
 			expect(screen.queryByTestId("welcome-overlay")).not.toBeInTheDocument();
 		});
@@ -216,48 +228,12 @@ describe("WelcomeOverlay", () => {
 				vi.advanceTimersByTime(500);
 			});
 
-			const overlay = screen.getByTestId("welcome-overlay");
-			const backdrop = overlay.querySelector('[aria-hidden="true"]');
-
-			if (backdrop) {
-				fireEvent.click(backdrop);
-			}
+			const backdrop = document.querySelector('[data-slot="dialog-overlay"]');
+			if (!backdrop) throw new Error("dialog overlay not rendered");
+			fireEvent.pointerDown(backdrop);
+			fireEvent.click(backdrop);
 
 			expect(screen.getByTestId("welcome-overlay")).toBeInTheDocument();
-		});
-	});
-
-	describe("keyboard cleanup", () => {
-		it("removes keyboard listener on dismiss", () => {
-			const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
-
-			render(<WelcomeOverlay />);
-
-			act(() => {
-				vi.advanceTimersByTime(500);
-			});
-
-			fireEvent.click(screen.getByTestId("welcome-dismiss-button"));
-
-			expect(removeEventListenerSpy).toHaveBeenCalledWith("keydown", expect.any(Function), true);
-
-			removeEventListenerSpy.mockRestore();
-		});
-
-		it("removes keyboard listener on unmount", () => {
-			const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
-
-			const { unmount } = render(<WelcomeOverlay />);
-
-			act(() => {
-				vi.advanceTimersByTime(500);
-			});
-
-			unmount();
-
-			expect(removeEventListenerSpy).toHaveBeenCalledWith("keydown", expect.any(Function), true);
-
-			removeEventListenerSpy.mockRestore();
 		});
 	});
 

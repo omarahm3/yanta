@@ -36,7 +36,7 @@ export const StatusBarItem: React.FC<StatusBarItemProps> = ({
 			className={cn("group/sbitem inline-flex items-baseline gap-1.5 whitespace-nowrap", className)}
 			{...props}
 		>
-			<span className="text-[10px] uppercase tracking-wider text-text-dim/60 transition-colors group-hover/sbitem:text-text-dim">
+			<span className="text-[10px] uppercase tracking-wider text-text-dim transition-colors group-hover/sbitem:text-text">
 				{label}
 			</span>
 			<span

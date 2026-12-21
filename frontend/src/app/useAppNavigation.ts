@@ -4,25 +4,14 @@ import {
 	selectCanGoForward,
 	useNavHistoryStore,
 } from "@/shared/stores/navHistory.store";
-import { useSyncStore } from "@/shared/stores/sync.store";
+import { reportSyncResult, useSyncStore } from "@/shared/stores/sync.store";
 import { usePaneLayout } from "../pane";
-import type { NavigationState, PageName } from "../shared/types";
+import { useNotification } from "../shared/hooks";
+import { isKnownPage, type NavigationState, type PageName } from "../shared/types";
+import { vaultStorageKey } from "../shared/utils/vaultStorageKey";
 import { useNavGuard } from "./hooks/useNavGuard";
 
-const LAST_NAV_KEY = "yanta:lastNavigation";
-
-// Guard against corrupt/tampered/old-schema localStorage: an invalid page would
-// otherwise become currentPage and get re-persisted on the next navigation.
-const KNOWN_PAGES: ReadonlySet<string> = new Set<PageName>([
-	"dashboard",
-	"document",
-	"projects",
-	"settings",
-	"search",
-	"test",
-	"quick-capture",
-	"journal",
-]);
+const LAST_NAV_KEY = vaultStorageKey("yanta:lastNavigation");
 
 interface PersistedNav {
 	page: PageName;
@@ -35,7 +24,7 @@ function readPersistedNav(): PersistedNav | null {
 		const raw = window.localStorage.getItem(LAST_NAV_KEY);
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as PersistedNav;
-		if (!parsed || !KNOWN_PAGES.has(parsed.page)) return null;
+		if (!parsed || !isKnownPage(parsed.page)) return null;
 		return parsed;
 	} catch {
 		return null;
@@ -86,7 +75,8 @@ export interface UseAppNavigationReturn {
  * registers shortcuts and composes UI.
  */
 export function useAppNavigation(): UseAppNavigationReturn {
-	const { loadAndRestoreLayout } = usePaneLayout();
+	const { loadAndRestoreLayout, splitAndOpenDocument } = usePaneLayout();
+	const notification = useNotification();
 	const [currentPage, setCurrentPage] = React.useState<PageName>(() => {
 		if (typeof window === "undefined") {
 			return "dashboard";
@@ -119,23 +109,24 @@ export function useAppNavigation(): UseAppNavigationReturn {
 
 	const onNavigateRaw = React.useCallback(
 		(page: PageName, state?: NavigationState) => {
+			const { openInSplit, ...navState } = state ?? {};
 			setCurrentPage(page);
-			if (state) {
-				setNavigationState(state);
-			} else {
-				setNavigationState({});
-			}
-			writePersistedNav(page, state);
-			if (page === "document" && state?.documentPath) {
-				const docPath = state.documentPath as string;
-				loadAndRestoreLayout(docPath);
+			setNavigationState(navState);
+			writePersistedNav(page, navState);
+			if (page === "document" && navState.documentPath) {
+				const docPath = navState.documentPath as string;
+				if (openInSplit) {
+					splitAndOpenDocument("horizontal", docPath);
+				} else {
+					loadAndRestoreLayout(docPath);
+				}
 			}
 			if (typeof window !== "undefined") {
 				const idx = useNavHistoryStore.getState().recordPush();
-				writeNavigationToUrl(page, state, idx);
+				writeNavigationToUrl(page, navState, idx);
 			}
 		},
-		[loadAndRestoreLayout],
+		[loadAndRestoreLayout, splitAndOpenDocument],
 	);
 
 	const {
@@ -180,7 +171,13 @@ export function useAppNavigation(): UseAppNavigationReturn {
 			}
 		};
 		const handleSyncNow = () => {
-			void useSyncStore.getState().syncNow();
+			void useSyncStore
+				.getState()
+				.syncNow()
+				.then((result) => {
+					if (result !== undefined) reportSyncResult(result, notification);
+				})
+				.catch((err) => notification.error(String(err)));
 		};
 		window.addEventListener("yanta:navigate", handleNavigate);
 		window.addEventListener("yanta:sync-now", handleSyncNow);
@@ -188,7 +185,7 @@ export function useAppNavigation(): UseAppNavigationReturn {
 			window.removeEventListener("yanta:navigate", handleNavigate);
 			window.removeEventListener("yanta:sync-now", handleSyncNow);
 		};
-	}, [onNavigate]);
+	}, [onNavigate, notification]);
 
 	const canGoBack = useNavHistoryStore(selectCanGoBack);
 	const canGoForward = useNavHistoryStore(selectCanGoForward);
@@ -236,12 +233,10 @@ export function useAppNavigation(): UseAppNavigationReturn {
 		}
 
 		const handlePopState = (event: PopStateEvent) => {
-			useNavHistoryStore
-				.getState()
-				.recordPopTo(typeof event.state?.idx === "number" ? event.state.idx : 0);
+			if (typeof event.state?.idx !== "number") return;
+			useNavHistoryStore.getState().recordPopTo(event.state.idx);
 
-			// Prefer state from history when available; fall back to URL
-			if (event.state && typeof event.state.page === "string") {
+			if (typeof event.state.page === "string") {
 				const nextPage = event.state.page as PageName;
 				const nextState: NavigationState = event.state.state ?? {};
 				setCurrentPage(nextPage);
@@ -250,15 +245,6 @@ export function useAppNavigation(): UseAppNavigationReturn {
 					const docPath = nextState.documentPath as string;
 					loadAndRestoreLayout(docPath);
 				}
-				return;
-			}
-
-			const { page, state } = readNavigationFromUrl();
-			setCurrentPage(page);
-			setNavigationState(state);
-			if (page === "document" && state.documentPath) {
-				const docPath = state.documentPath as string;
-				loadAndRestoreLayout(docPath);
 			}
 		};
 
@@ -295,7 +281,8 @@ function readNavigationFromUrl(): { page: PageName; state: NavigationState } {
 	try {
 		const url = new URL(window.location.href);
 		const searchParams = url.searchParams;
-		const pageParam = (searchParams.get("page") as PageName | null) ?? "dashboard";
+		const raw = searchParams.get("page");
+		const pageParam: PageName = raw !== null && isKnownPage(raw) ? raw : "dashboard";
 
 		const state: NavigationState = {};
 		searchParams.forEach((value, key) => {

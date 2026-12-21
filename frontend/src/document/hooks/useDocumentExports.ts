@@ -16,6 +16,8 @@ export interface UseDocumentExportsOptions {
 	documentTitle: string;
 	/** Live canvas handle, present only while a canvas is the active pane. */
 	canvasHandleRef?: React.RefObject<CanvasHandle | null>;
+	/** Persists pending edits; the exporters read the document from disk. */
+	flushUnsaved: () => Promise<unknown>;
 }
 
 // Derive a safe export filename base from a document title. Sanitizing to
@@ -29,6 +31,12 @@ export function exportBaseName(title: string): string {
 		.replace(/^_|_$/g, "")
 		.toLowerCase();
 	return base || "untitled";
+}
+
+// GTK's save dialog returns the typed name without the filter's extension, and
+// the backend rejects export paths that do not end in the expected one.
+function withExtension(path: string, ext: string): string {
+	return path.toLowerCase().endsWith(ext) ? path : `${path}${ext}`;
 }
 
 // Encode arbitrary bytes as base64 for the backend ExportCanvasImage payload.
@@ -46,8 +54,9 @@ export function useDocumentExports({
 	documentPath,
 	documentTitle,
 	canvasHandleRef,
+	flushUnsaved,
 }: UseDocumentExportsOptions) {
-	const { error } = useNotification();
+	const { error, success } = useNotification();
 
 	const handleExportToMarkdown = useCallback(async () => {
 		if (!documentPath) {
@@ -56,7 +65,7 @@ export function useDocumentExports({
 		}
 		try {
 			const defaultFilename = `${exportBaseName(documentTitle)}.md`;
-			const outputPath = await Dialogs.SaveFile({
+			const chosenPath = await Dialogs.SaveFile({
 				Title: "Export to Markdown",
 				Filename: defaultFilename,
 				Filters: [
@@ -67,20 +76,23 @@ export function useDocumentExports({
 				],
 			});
 
-			if (!outputPath) {
+			if (!chosenPath) {
 				return;
 			}
+			const outputPath = withExtension(chosenPath, ".md");
 
+			await flushUnsaved();
 			await ExportDocument(
 				new ExportDocumentRequest({
 					DocumentPath: documentPath,
 					OutputPath: outputPath,
 				}),
 			);
+			success(`Exported to ${outputPath}`);
 		} catch (err) {
 			error(err instanceof Error ? err.message : "Failed to export Markdown");
 		}
-	}, [documentPath, error, documentTitle]);
+	}, [documentPath, error, success, documentTitle, flushUnsaved]);
 
 	const handleExportToPDF = useCallback(async () => {
 		if (!documentPath) {
@@ -89,7 +101,7 @@ export function useDocumentExports({
 		}
 		try {
 			const defaultFilename = `${exportBaseName(documentTitle)}.pdf`;
-			const outputPath = await Dialogs.SaveFile({
+			const chosenPath = await Dialogs.SaveFile({
 				Title: "Export to PDF",
 				Filename: defaultFilename,
 				Filters: [
@@ -100,20 +112,23 @@ export function useDocumentExports({
 				],
 			});
 
-			if (!outputPath) {
+			if (!chosenPath) {
 				return;
 			}
+			const outputPath = withExtension(chosenPath, ".pdf");
 
+			await flushUnsaved();
 			await ExportToPDF(
 				new ExportRequest({
 					DocumentPath: documentPath,
 					OutputPath: outputPath,
 				}),
 			);
+			success(`Exported to ${outputPath}`);
 		} catch (err) {
 			error(err instanceof Error ? err.message : "Failed to export PDF");
 		}
-	}, [documentPath, error, documentTitle]);
+	}, [documentPath, error, success, documentTitle, flushUnsaved]);
 
 	const handleExportCanvasImage = useCallback(
 		async (format: CanvasExportFormat, theme?: CanvasExportTheme) => {
@@ -127,7 +142,7 @@ export function useDocumentExports({
 				const themeSuffix = theme ? `-${theme}` : "";
 				const themeLabel = theme === "dark" ? " (Dark)" : theme === "light" ? " (Light)" : "";
 				const defaultFilename = `${exportBaseName(documentTitle)}${themeSuffix}.${format}`;
-				const outputPath = await Dialogs.SaveFile({
+				const chosenPath = await Dialogs.SaveFile({
 					Title:
 						format === "png" ? `Export Canvas to PNG${themeLabel}` : `Export Canvas to SVG${themeLabel}`,
 					Filename: defaultFilename,
@@ -139,9 +154,10 @@ export function useDocumentExports({
 					],
 				});
 
-				if (!outputPath) {
+				if (!chosenPath) {
 					return;
 				}
+				const outputPath = withExtension(chosenPath, `.${format}`);
 
 				let data: string;
 				if (format === "png") {

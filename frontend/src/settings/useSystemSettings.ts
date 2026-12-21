@@ -74,13 +74,16 @@ export function useSystemSettings(options: UseSystemSettingsOptions = {}) {
 			.then((config) => setHotkeyConfigState(globalHotkeyConfigFromModel(config)))
 			.catch((err) => BackendLogger.error("Failed to get hotkey config:", err));
 
-		const unsubscribe = Events.On("reindex:progress", (data: unknown) => {
-			const progressData = data as { current: number; total: number; message: string };
-			setReindexProgress({
-				current: progressData.current,
-				total: progressData.total,
-				message: progressData.message,
-			});
+		const unsubscribe = Events.On("reindex:progress", (ev) => {
+			const p = ev.data as { current?: unknown; total?: unknown; message?: unknown } | null;
+			if (
+				typeof p?.current !== "number" ||
+				typeof p.total !== "number" ||
+				typeof p.message !== "string"
+			) {
+				throw new Error(`Malformed reindex:progress payload: ${JSON.stringify(ev.data)}`);
+			}
+			setReindexProgress({ current: p.current, total: p.total, message: p.message });
 		});
 
 		return () => unsubscribe();

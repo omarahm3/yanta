@@ -8,6 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +19,7 @@ import (
 
 type Service struct {
 	configuredRepos sync.Map
+	sshCommandRepos sync.Map
 }
 
 const maxGitOutputChars = 4000
@@ -43,7 +47,42 @@ func (s *Service) validateRepoPath(path string) error {
 	return nil
 }
 
+var inheritedRepoEnv = []string{
+	"GIT_DIR=",
+	"GIT_WORK_TREE=",
+	"GIT_INDEX_FILE=",
+	"GIT_OBJECT_DIRECTORY=",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES=",
+	"GIT_COMMON_DIR=",
+	"GIT_NAMESPACE=",
+	"GIT_CEILING_DIRECTORIES=",
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM=",
+	"GIT_PREFIX=",
+}
+
 func (s *Service) newGitCmd(ctx context.Context, repoPath string, args ...string) *exec.Cmd {
+	cmd := s.baseGitCmd(ctx, repoPath, args...)
+	env := os.Environ()
+	if !hasEnvKey(env, "GIT_SSH_COMMAND") && !hasEnvKey(env, "GIT_SSH") && !s.repoHasSSHCommand(ctx, repoPath) {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
+	return cmd
+}
+
+// repoHasSSHCommand reports whether core.sshCommand is configured for repoPath
+// (any scope). Cached per path so each git call does not spawn a lookup.
+func (s *Service) repoHasSSHCommand(ctx context.Context, repoPath string) bool {
+	key := filepath.Clean(repoPath)
+	if v, ok := s.sshCommandRepos.Load(key); ok {
+		return v.(bool)
+	}
+	out, err := s.baseGitCmd(ctx, repoPath, "config", "--get", "core.sshCommand").Output()
+	has := err == nil && strings.TrimSpace(string(out)) != ""
+	s.sshCommandRepos.Store(key, has)
+	return has
+}
+
+func (s *Service) baseGitCmd(ctx context.Context, repoPath string, args ...string) *exec.Cmd {
 	fullArgs := append([]string{"-C", repoPath}, args...)
 	cmd := exec.CommandContext(ctx, "git", fullArgs...)
 	cmd.Dir = repoPath
@@ -52,11 +91,13 @@ func (s *Service) newGitCmd(ctx context.Context, repoPath string, args ...string
 	env := append([]string{}, os.Environ()...)
 	filteredEnv := make([]string, 0, len(env)+8)
 	for _, e := range env {
-		// Drop inherited git-config and locale overrides so ours win below.
+		// Drop inherited git-config and locale overrides so ours win below, and
+		// repository redirection so every command targets repoPath.
 		if strings.HasPrefix(e, "GIT_CONFIG_") ||
 			strings.HasPrefix(e, "LC_ALL=") ||
 			strings.HasPrefix(e, "LANG=") ||
-			strings.HasPrefix(e, "LANGUAGE=") {
+			strings.HasPrefix(e, "LANGUAGE=") ||
+			slices.ContainsFunc(inheritedRepoEnv, func(p string) bool { return strings.HasPrefix(e, p) }) {
 			continue
 		}
 		filteredEnv = append(filteredEnv, e)
@@ -73,9 +114,6 @@ func (s *Service) newGitCmd(ctx context.Context, repoPath string, args ...string
 	// credential or passphrase prompt. Fail fast instead of hanging until the
 	// context deadline SIGKILLs git (which would leave a stale index.lock).
 	filteredEnv = append(filteredEnv, "GIT_TERMINAL_PROMPT=0")
-	if !hasEnvKey(env, "GIT_SSH_COMMAND") {
-		filteredEnv = append(filteredEnv, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
-	}
 
 	// core.quotePath=false so non-ASCII/emoji note filenames come back
 	// unescaped in status/porcelain output.
@@ -98,15 +136,34 @@ func (s *Service) newGitCmd(ctx context.Context, repoPath string, args ...string
 	return cmd
 }
 
-// hasEnvKey reports whether env already defines KEY (as "KEY=...").
+// hasEnvKey reports whether env already defines KEY (as "KEY=..."). Windows
+// env keys are case-insensitive.
 func hasEnvKey(env []string, key string) bool {
-	prefix := key + "="
 	for _, e := range env {
-		if strings.HasPrefix(e, prefix) {
+		k, _, ok := strings.Cut(e, "=")
+		if !ok {
+			continue
+		}
+		if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
 			return true
 		}
 	}
 	return false
+}
+
+// validateRefArg rejects a remote or branch that git would parse as an option.
+func validateRefArg(kind, v string) error {
+	if strings.HasPrefix(v, "-") {
+		return fmt.Errorf("invalid git %s %q: must not start with '-'", kind, v)
+	}
+	return nil
+}
+
+func validateRemoteBranch(remote, branch string) error {
+	if err := validateRefArg("remote", remote); err != nil {
+		return err
+	}
+	return validateRefArg("branch", branch)
 }
 
 type Status struct {
@@ -119,9 +176,14 @@ type Status struct {
 	Conflicted []string
 }
 
+// CheckInstalled runs `git --version` rather than a PATH lookup, so a stub that
+// cannot run (the macOS Command Line Tools shim) reports not installed.
 func (s *Service) CheckInstalled() (bool, error) {
-	_, err := exec.LookPath("git")
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--version")
+	hideConsoleWindow(cmd)
+	if err := cmd.Run(); err != nil {
 		return false, nil
 	}
 	return true, nil
@@ -176,13 +238,11 @@ func (s *Service) CreateGitIgnore(path string, patterns []string) error {
 	return nil
 }
 
-// UntrackNonAllowlisted removes from the index every tracked file outside the
-// sync allowlist (SyncPaths), staging the removals, and reports how many. The
-// allowlist is the single source of truth for what belongs in the repo, so this
-// is the mirror of staging: only vault content and .gitignore stay tracked. It
-// heals repos that committed machine-local junk (legacy backups/, *.marker, the
-// db) before YANTA moved to allowlist staging. No-op on an already-clean repo.
-func (s *Service) UntrackNonAllowlisted(ctx context.Context, path string) (int, error) {
+// UntrackLocalJunk removes from the index only the machine-local files YANTA
+// itself used to commit (LocalJunkPathspecs), staging the removals, and reports
+// how many. It never touches user files, so a reused repo keeps its README,
+// docs and anything else outside the vault. No-op on an already-clean repo.
+func (s *Service) UntrackLocalJunk(ctx context.Context, path string) (int, error) {
 	if err := s.validateRepoPath(path); err != nil {
 		return 0, fmt.Errorf("git untrack: %w", err)
 	}
@@ -190,12 +250,8 @@ func (s *Service) UntrackNonAllowlisted(ctx context.Context, path string) (int, 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// Every tracked file except the allowlist, NUL-delimited so odd paths
-	// survive verbatim.
-	lsArgs := []string{"ls-files", "-z", "--", "."}
-	for _, p := range SyncPaths {
-		lsArgs = append(lsArgs, ":(exclude)"+p)
-	}
+	// NUL-delimited so odd paths survive verbatim.
+	lsArgs := append([]string{"ls-files", "-z", "--"}, LocalJunkPathspecs...)
 	ls := s.newGitCmd(ctx, path, lsArgs...)
 	var lsOut, lsErr bytes.Buffer
 	ls.Stdout = &lsOut
@@ -229,16 +285,16 @@ func (s *Service) UntrackNonAllowlisted(ctx context.Context, path string) (int, 
 	return count, nil
 }
 
-// SelfHeal reconciles the repo's tracked set with the sync allowlist, untracking
-// anything that slipped in outside it. Safe before every sync, no-op once
-// healthy, and non-fatal — callers log and continue.
+// SelfHeal untracks the known machine-local junk list, never user files. Safe
+// before every sync, no-op once healthy, and non-fatal — callers log and
+// continue.
 func (s *Service) SelfHeal(ctx context.Context, path string) error {
-	n, err := s.UntrackNonAllowlisted(ctx, path)
+	n, err := s.UntrackLocalJunk(ctx, path)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
-		logger.WithField("count", n).Info("git self-heal: untracked files outside the sync allowlist")
+		logger.WithField("count", n).Info("git self-heal: untracked machine-local files")
 	}
 	return nil
 }
@@ -250,6 +306,21 @@ func (s *Service) SelfHeal(ctx context.Context, path string) error {
 // these paths explicitly (via Add) instead of `git add -A`, so a stray,
 // non-ignored file can never leak into a commit.
 var SyncPaths = []string{"vault", ".gitignore"}
+
+// LocalJunkPathspecs are the machine-local files YANTA itself used to commit,
+// anchored at the repo root. They mirror the .gitignore written by migration
+// plus the legacy backups/ dir.
+var LocalJunkPathspecs = []string{
+	":(glob)yanta.db*",
+	":(glob)backups/**",
+	":(glob).backups/**",
+	":(glob)*.marker",
+	":(glob)**/.DS_Store",
+	":(glob)**/Thumbs.db",
+	":(glob)**/desktop.ini",
+	":(glob)EBWebView/**",
+	":(glob)*.log",
+}
 
 // Add stages all changes (creations, modifications, and deletions) within the
 // given repository-relative pathspecs — i.e. `git add -A -- <pathspecs>`.
@@ -417,6 +488,9 @@ func (s *Service) Push(ctx context.Context, path, remote, branch string) error {
 	if err := s.validateRepoPath(path); err != nil {
 		return fmt.Errorf("git push: %w", err)
 	}
+	if err := validateRemoteBranch(remote, branch); err != nil {
+		return fmt.Errorf("git push: %w", err)
+	}
 	s.ensureLFConfig(ctx, path)
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -450,10 +524,14 @@ func isNonFastForwardOutput(output string) bool {
 }
 
 // PullRebase runs `git pull --rebase remote branch`. Returns a descriptive
-// error on conflicts or unrelated histories, leaving the rebase aborted on
-// conflicts so the working tree is restored.
+// error on conflicts or unrelated histories. On any failure (conflict, timeout,
+// a killed git) an in-progress rebase is aborted so the repo is never left
+// half-rebased.
 func (s *Service) PullRebase(ctx context.Context, path, remote, branch string) error {
 	if err := s.validateRepoPath(path); err != nil {
+		return fmt.Errorf("git pull --rebase: %w", err)
+	}
+	if err := validateRemoteBranch(remote, branch); err != nil {
 		return fmt.Errorf("git pull --rebase: %w", err)
 	}
 	s.ensureLFConfig(ctx, path)
@@ -467,17 +545,15 @@ func (s *Service) PullRebase(ctx context.Context, path, remote, branch string) e
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
+		if s.InProgressOperation(path) == "rebase" {
+			s.abortRebase(path)
+		}
 		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("git pull --rebase timed out after 60s")
+			return fmt.Errorf("git pull --rebase timed out after 60s; the rebase was aborted")
 		}
 		output := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
 
 		if strings.Contains(output, "CONFLICT") || strings.Contains(output, "could not apply") {
-			// Abort rebase so the working tree is left clean for the user.
-			abortCtx, abortCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer abortCancel()
-			abortCmd := s.newGitCmd(abortCtx, path, "rebase", "--abort")
-			_ = abortCmd.Run()
 			return fmt.Errorf("REBASE_CONFLICT:\nRebase conflicts detected. Rebase was aborted; your working tree is unchanged.\n\n%s\n\nResolve by pulling manually:\n1. 'git pull --rebase' in the data directory\n2. Edit conflicted files (look for <<<<<<<, =======, >>>>>>>)\n3. 'git add <file>' then 'git rebase --continue'", boundOutput(output))
 		}
 		if strings.Contains(output, "refusing to merge unrelated histories") {
@@ -492,6 +568,9 @@ func (s *Service) PullRebase(ctx context.Context, path, remote, branch string) e
 
 func (s *Service) Fetch(ctx context.Context, path, remote string) error {
 	if err := s.validateRepoPath(path); err != nil {
+		return fmt.Errorf("git fetch: %w", err)
+	}
+	if err := validateRefArg("remote", remote); err != nil {
 		return fmt.Errorf("git fetch: %w", err)
 	}
 
@@ -637,9 +716,16 @@ type DiffEntry struct {
 	OldPath string
 }
 
+var commitIDPattern = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
+
 func (s *Service) GetDiffNameStatus(ctx context.Context, repoPath, from, to string) ([]DiffEntry, error) {
 	if err := s.validateRepoPath(repoPath); err != nil {
 		return nil, fmt.Errorf("git diff: %w", err)
+	}
+	for _, ref := range []string{from, to} {
+		if !commitIDPattern.MatchString(ref) {
+			return nil, fmt.Errorf("git diff: invalid commit id %q", ref)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -686,6 +772,9 @@ func (s *Service) Pull(ctx context.Context, path, remote, branch string) error {
 	if err := s.validateRepoPath(path); err != nil {
 		return fmt.Errorf("git pull: %w", err)
 	}
+	if err := validateRemoteBranch(remote, branch); err != nil {
+		return fmt.Errorf("git pull: %w", err)
+	}
 	s.ensureLFConfig(ctx, path)
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -698,17 +787,15 @@ func (s *Service) Pull(ctx context.Context, path, remote, branch string) error {
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
+		if s.InProgressOperation(path) == "merge" {
+			s.abortMerge(path)
+		}
 		if ctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("git pull timed out after 30s\n\nThis usually means:\n- Network connectivity issues\n- Authentication required (SSH key or credentials)\n- Remote repository is unreachable\n\nCheck your git configuration and network connection")
 		}
 		output := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
 
 		if strings.Contains(output, "CONFLICT") {
-			// Abort the merge so the working tree is restored to a clean state.
-			// Otherwise MERGE_HEAD and conflict markers are left on disk, and a
-			// later auto-sync `git add -A` + commit would bake the markers into
-			// the user's notes and push them. Mirrors PullRebase's abort.
-			s.abortMerge(path)
 			return fmt.Errorf("MERGE_CONFLICT:\nMerge conflicts detected. The merge was aborted and your files were left untouched.\n\n%s\n\nResolve by pulling manually and reconciling the two versions.", boundOutput(output))
 		}
 
@@ -740,6 +827,17 @@ func (s *Service) abortMerge(path string) {
 	defer cancel()
 	if err := s.newGitCmd(ctx, path, "merge", "--abort").Run(); err != nil {
 		logger.WithError(err).Warn("git: merge --abort failed")
+	}
+}
+
+// abortRebase runs `git rebase --abort`, restoring the branch after an
+// interrupted or conflicted pull --rebase. Best-effort, on its own background
+// context for the same reason as abortMerge.
+func (s *Service) abortRebase(path string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.newGitCmd(ctx, path, "rebase", "--abort").Run(); err != nil {
+		logger.WithError(err).Warn("git: rebase --abort failed")
 	}
 }
 
@@ -879,6 +977,9 @@ type AheadBehind struct {
 // the remote tracking branch.
 func (s *Service) GetAheadBehind(ctx context.Context, path, branch string) (*AheadBehind, error) {
 	if err := s.validateRepoPath(path); err != nil {
+		return nil, fmt.Errorf("git rev-list: %w", err)
+	}
+	if err := validateRefArg("branch", branch); err != nil {
 		return nil, fmt.Errorf("git rev-list: %w", err)
 	}
 

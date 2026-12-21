@@ -93,7 +93,7 @@ export const BackupSection = React.forwardRef<HTMLDivElement, BackupSectionProps
 									Create backup snapshots before each sync operation
 								</div>
 							</div>
-							<Toggle checked={backupEnabled} onChange={onBackupToggle} />
+							<Toggle label="Enable Automatic Backups" checked={backupEnabled} onChange={onBackupToggle} />
 						</div>
 
 						{backupEnabled && (

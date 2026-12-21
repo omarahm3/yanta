@@ -1,8 +1,7 @@
 import { CloudDownload, CloudUpload, GitCommit } from "lucide-react";
-import { SyncStatus } from "../../../../bindings/yanta/internal/git/models";
 import { GitPull, GitPush } from "../../../../bindings/yanta/internal/system/service";
 import { recordCommandInFlightDelta } from "../../../shared/monitoring/appMonitor";
-import { useSyncStore } from "../../../shared/stores/sync.store";
+import { reportSyncResult, useSyncStore } from "../../../shared/stores/sync.store";
 import type { CommandOption } from "../../../shared/ui";
 import { getShortcutForCommand } from "../../../shared/utils/shortcuts";
 import type { CommandRegistry, CommandRegistryContext } from "../types";
@@ -31,32 +30,7 @@ export function registerGitCommands(registry: CommandRegistry, ctx: CommandRegis
 					if (result === undefined) {
 						return;
 					}
-					if (!result) {
-						notification.info("Sync completed");
-						return;
-					}
-					switch (result.status) {
-						case SyncStatus.SyncStatusNoChanges:
-							notification.info(result.message || "No changes to sync");
-							break;
-						case SyncStatus.SyncStatusUpToDate:
-							notification.info(result.message || "Already in sync with remote");
-							break;
-						case SyncStatus.SyncStatusCommitted:
-							notification.success(result.message || `Committed ${result.filesChanged} file(s)`);
-							break;
-						case SyncStatus.SyncStatusSynced:
-							notification.success(result.message || `Synced ${result.filesChanged} file(s) to remote`);
-							break;
-						case SyncStatus.SyncStatusPushFailed:
-							notification.warning(result.message || "Committed locally, but push failed");
-							break;
-						case SyncStatus.SyncStatusConflict:
-							notification.error("Merge conflict detected. Please resolve conflicts manually.");
-							break;
-						default:
-							notification.success(result.message || "Sync completed");
-					}
+					reportSyncResult(result, notification);
 				} catch (err) {
 					showGitError(err);
 				}

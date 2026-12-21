@@ -12,12 +12,12 @@ export type PageContext =
 	| "search"
 	| "settings"
 	| "projects"
-	| "quick-capture"
 	| "test";
 
 export interface FooterHintContext {
 	currentPage: PageName;
 	hasSelection?: boolean;
+	selectionArchived?: boolean;
 	documentCount?: number;
 }
 
@@ -25,7 +25,11 @@ function fmt(configKey: string): string {
 	return formatShortcutKeyForDisplay(configKey);
 }
 
-function buildDashboardHints(hasSelection: boolean, docCount: number): FooterHint[] {
+function buildDashboardHints(
+	hasSelection: boolean,
+	selectionArchived: boolean,
+	docCount: number,
+): FooterHint[] {
 	const config = getMergedConfig();
 	const d = config.shortcuts.dashboard;
 	const base: FooterHint[] = [
@@ -40,7 +44,9 @@ function buildDashboardHints(hasSelection: boolean, docCount: number): FooterHin
 	if (hasSelection) {
 		base.push(
 			{ key: fmt(d.move.key), label: "Move", priority: 2 },
-			{ key: fmt(d.restore.key), label: "Restore", priority: 3 },
+			selectionArchived
+				? { key: fmt(d.restore.key), label: "Restore", priority: 3 }
+				: { key: fmt(d.archive.key), label: "Archive", priority: 3 },
 			{ key: fmt(d.exportMd.key), label: "Export MD", priority: 3 },
 		);
 	}
@@ -70,12 +76,15 @@ function buildJournalHints(hasSelection: boolean): FooterHint[] {
 		{ key: fmt(j.toggleSelection.key), label: "Select", priority: 2 },
 	];
 	if (hasSelection) {
-		hints.push({ key: fmt(j.promote.key), label: "Promote", priority: 3 });
+		hints.push(
+			{ key: fmt(j.promote.key), label: "Promote", priority: 3 },
+			{ key: fmt(j.delete.key), label: "Delete", priority: 3 },
+		);
 	}
 	return hints;
 }
 
-function buildProjectsHints(hasSelection: boolean): FooterHint[] {
+function buildProjectsHints(hasSelection: boolean, selectionArchived: boolean): FooterHint[] {
 	const config = getMergedConfig();
 	const p = config.shortcuts.projects;
 	const hints: FooterHint[] = [
@@ -84,7 +93,11 @@ function buildProjectsHints(hasSelection: boolean): FooterHint[] {
 		{ key: fmt(p.newProject.key), label: "New", priority: 2 },
 	];
 	if (hasSelection) {
-		hints.push({ key: fmt(p.restore.key), label: "Restore", priority: 3 });
+		hints.push(
+			selectionArchived
+				? { key: fmt(p.restore.key), label: "Restore", priority: 3 }
+				: { key: fmt(p.delete.key), label: "Delete", priority: 3 },
+		);
 	}
 	return hints;
 }
@@ -100,33 +113,21 @@ function buildSearchHints(): FooterHint[] {
 	];
 }
 
-function buildQuickCaptureHints(): FooterHint[] {
-	const config = getMergedConfig();
-	const qc = config.shortcuts.quickCapture;
-	return [
-		{ key: fmt(qc.save.key), label: "Save", priority: 1 },
-		{ key: fmt(qc.saveAndStay.key), label: "Save & stay", priority: 2 },
-		{ key: fmt(qc.cancel.key), label: "Cancel", priority: 2 },
-	];
-}
-
 function buildHintsForPage(ctx: FooterHintContext): FooterHint[] {
-	const { currentPage, hasSelection = false, documentCount = 0 } = ctx;
+	const { currentPage, hasSelection = false, selectionArchived = false, documentCount = 0 } = ctx;
 	switch (currentPage) {
 		case "dashboard":
-			return buildDashboardHints(hasSelection, documentCount);
+			return buildDashboardHints(hasSelection, selectionArchived, documentCount);
 		case "document":
 			return buildDocumentHints();
 		case "journal":
 			return buildJournalHints(hasSelection);
 		case "projects":
-			return buildProjectsHints(hasSelection);
+			return buildProjectsHints(hasSelection, selectionArchived);
 		case "search":
 			return buildSearchHints();
 		case "settings":
 			return [{ key: "j/k", label: "Navigate sections", priority: 1 }];
-		case "quick-capture":
-			return buildQuickCaptureHints();
 		default:
 			return [];
 	}
@@ -135,6 +136,7 @@ function buildHintsForPage(ctx: FooterHintContext): FooterHint[] {
 export interface UseFooterHintsOptions {
 	currentPage: PageName;
 	hasSelection?: boolean;
+	selectionArchived?: boolean;
 	documentCount?: number;
 }
 
@@ -145,12 +147,13 @@ export interface UseFooterHintsReturn {
 export function useFooterHints({
 	currentPage,
 	hasSelection,
+	selectionArchived,
 	documentCount,
 }: UseFooterHintsOptions): UseFooterHintsReturn {
 	const { shortcuts } = useMergedConfig();
 	const hints = useMemo(() => {
-		return buildHintsForPage({ currentPage, hasSelection, documentCount });
-	}, [currentPage, hasSelection, documentCount, shortcuts]);
+		return buildHintsForPage({ currentPage, hasSelection, selectionArchived, documentCount });
+	}, [currentPage, hasSelection, selectionArchived, documentCount, shortcuts]);
 
 	return { hints };
 }

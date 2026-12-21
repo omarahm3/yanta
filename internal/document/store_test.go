@@ -491,16 +491,16 @@ func TestStore_GetTx(t *testing.T) {
 		WithMetadata(true, true, true),
 	)
 
+	created1, err := store.Create(ctx, doc1)
+	require.NoError(t, err, "Failed to create document 1")
+
+	time.Sleep(10 * time.Millisecond)
+
 	doc2 := New(docPath(testProjectAlias, "get-tx/doc2.json"), testProjectAlias, "Get Tx Doc 2",
 		WithModificationTime(1641081600000000000),
 		WithSize(2048),
 		WithMetadata(false, true, false),
 	)
-
-	created1, err := store.Create(ctx, doc1)
-	require.NoError(t, err, "Failed to create document 1")
-
-	time.Sleep(10 * time.Millisecond)
 
 	created2, err := store.Create(ctx, doc2)
 	require.NoError(t, err, "Failed to create document 2")
@@ -565,6 +565,8 @@ func TestStore_Update(t *testing.T) {
 				Path:             created.Path,
 				ProjectAlias:     testProjectAlias,
 				Title:            "Updated Document",
+				CreatedAt:        "2022-01-01T00:00:00.000Z",
+				UpdatedAt:        "2022-01-02T00:00:00.000Z",
 				ModificationTime: 1641081600000000000, // 2022-01-02
 				Size:             2048,
 				HasCode:          false,
@@ -580,6 +582,8 @@ func TestStore_Update(t *testing.T) {
 				Path:             created.Path,
 				ProjectAlias:     testProjectAlias,
 				Title:            "Updated Document 2",
+				CreatedAt:        "2022-01-01T00:00:00.000Z",
+				UpdatedAt:        "2022-01-03T00:00:00.000Z",
 				ModificationTime: 1641168000000000000, // 2022-01-03
 				Size:             512,
 				HasCode:          true,
@@ -595,6 +599,8 @@ func TestStore_Update(t *testing.T) {
 				Path:             "/non/existent/path.json",
 				ProjectAlias:     testProjectAlias,
 				Title:            "Non-existent Document",
+				CreatedAt:        "2022-01-01T00:00:00.000Z",
+				UpdatedAt:        "2022-01-01T00:00:00.000Z",
 				ModificationTime: 1640995200000000000,
 				Size:             1024,
 				HasCode:          true,
@@ -664,6 +670,8 @@ func TestStore_UpdateTx(t *testing.T) {
 		Path:             created.Path,
 		ProjectAlias:     testProjectAlias,
 		Title:            "Transaction Updated Document",
+		CreatedAt:        "2022-01-01T00:00:00.000Z",
+		UpdatedAt:        "2022-01-02T00:00:00.000Z",
 		ModificationTime: 1641081600000000000,
 		Size:             2048,
 		HasCode:          false,
@@ -1188,66 +1196,57 @@ func TestStore_ContextCancellation(t *testing.T) {
 }
 
 func TestStore_TransactionIsolation(t *testing.T) {
-	t.Skip("Skipping due to SQLite WAL transaction goroutine leak - test causes hang")
-
 	store, cleanup := setupStoreTest(t)
 	defer cleanup()
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	// Create a document
 	document := New(docPath(testProjectAlias, "isolation/test/document.json"), testProjectAlias, "Isolation Test Document",
 		WithModificationTime(1640995200000000000),
 		WithSize(1024),
 		WithMetadata(true, true, true),
 	)
-
 	created, err := store.Create(ctx, document)
-	require.NoError(t, err, "Failed to create document for isolation test")
+	require.NoError(t, err)
 
-	// Start a transaction and update the document
-	db := store.db
-	tx1, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err, "Failed to begin transaction 1")
-
-	updatedDocument := &Document{
-		Path:             created.Path,
-		ProjectAlias:     testProjectAlias,
-		Title:            "Updated in Transaction",
-		ModificationTime: 1641081600000000000,
-		Size:             2048,
-		HasCode:          false,
-		HasImages:        false,
-		HasLinks:         false,
+	updated := func(title string) *Document {
+		d := *created
+		d.Title = title
+		return &d
 	}
 
-	_, err = store.UpdateTx(ctx, tx1, updatedDocument)
-	require.NoError(t, err, "UpdateTx() failed")
+	tx1, err := store.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx1.Rollback()
 
-	// In another transaction, try to read the document (should see old data)
-	tx2, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err, "Failed to begin transaction 2")
+	_, err = store.UpdateTx(ctx, tx1, updated("Updated in Transaction"))
+	require.NoError(t, err)
 
-	// Create a temporary store with tx2 for reading
-	tempStore := &Store{db: db}
+	inTx, err := store.GetByPathTx(ctx, tx1, created.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "Updated in Transaction", inTx.Title, "tx must see its own uncommitted write")
 
-	// This should still see the old data because tx1 hasn't committed
-	retrieved, err := tempStore.GetByPath(ctx, created.Path)
-	require.NoError(t, err, "GetByPath() failed")
-	assert.Equal(t, "Isolation Test Document", retrieved.Title, "Should see old data before commit")
+	waitCtx, waitCancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer waitCancel()
+	_, err = store.db.BeginTx(waitCtx, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "single connection must block a second tx while tx1 is open")
 
-	// Commit tx1 BEFORE checking tx2 again
-	err = tx1.Commit()
-	require.NoError(t, err, "Failed to commit transaction 1")
+	require.NoError(t, tx1.Rollback())
+	retrieved, err := store.GetByPath(ctx, created.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "Isolation Test Document", retrieved.Title, "rollback must discard the update")
 
-	// Now tx2 should still see old data (read committed isolation)
-	retrieved, err = tempStore.GetByPath(ctx, created.Path)
-	require.NoError(t, err, "GetByPath() failed")
-	assert.Equal(t, "Updated in Transaction", retrieved.Title, "Should see updated data after commit")
+	tx2, err := store.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx2.Rollback()
+	_, err = store.UpdateTx(ctx, tx2, updated("Committed Update"))
+	require.NoError(t, err)
+	require.NoError(t, tx2.Commit())
 
-	// Commit tx2 - critical to prevent goroutine leak
-	err = tx2.Commit()
-	require.NoError(t, err, "Failed to commit transaction 2")
+	retrieved, err = store.GetByPath(ctx, created.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "Committed Update", retrieved.Title, "commit must persist the update")
 }
 
 func TestStore_PathUniqueness(t *testing.T) {

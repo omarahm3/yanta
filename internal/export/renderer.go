@@ -3,13 +3,13 @@ package export
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
+	"yanta/internal/asset"
 	"yanta/internal/blocktype"
 	"yanta/internal/document"
 	"yanta/internal/logger"
+	"yanta/internal/project"
 )
 
 type Renderer struct {
@@ -200,22 +200,14 @@ func (r *Renderer) renderImage(block document.BlockNoteBlock) error {
 		caption = cap
 	}
 
-	// Extract hash and extension from URL
-	// Expected format: /assets/{project}/{hash}{ext}
-	imagePath, err := r.resolveImagePath(url)
+	hash, ext, data, err := r.readImage(url)
 	if err != nil {
-		logger.WithError(err).WithField("url", url).Warn("failed to resolve image path, skipping")
+		logger.WithError(err).WithField("url", url).Warn("failed to read image, skipping")
 		return nil
 	}
 
-	// Check if image file exists
-	if _, err := os.Stat(imagePath); os.IsNotExist(err) {
-		logger.WithField("path", imagePath).Warn("image file not found, skipping")
-		return nil
-	}
-
-	if err := r.pdf.AddImage(imagePath, caption); err != nil {
-		logger.WithError(err).WithField("path", imagePath).Warn("failed to add image to PDF")
+	if err := r.pdf.AddImage(hash+ext, data, ext, caption); err != nil {
+		logger.WithError(err).WithField("url", url).Warn("failed to add image to PDF")
 		return nil
 	}
 
@@ -346,20 +338,18 @@ func (r *Renderer) extractTextFromContentSlice(inlineContent []document.BlockNot
 	return strings.Join(parts, "")
 }
 
-func (r *Renderer) resolveImagePath(url string) (string, error) {
-	// Expected format: /assets/{project}/{hash}{ext}
-	parts := strings.Split(strings.Trim(url, "/"), "/")
-	if len(parts) < 3 || parts[0] != "assets" {
-		return "", fmt.Errorf("invalid asset URL format: %s", url)
+func (r *Renderer) readImage(url string) (hash string, ext string, data []byte, err error) {
+	hash, ext, err = asset.ParseAssetRef(url)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("parsing asset reference: %w", err)
 	}
-
-	projectAlias := parts[1]
-	filename := parts[2]
-
-	// Get assets directory from vault
-	assetsDir := r.vault.AssetsPath(projectAlias)
-	imagePath := filepath.Join(assetsDir, filename)
-
-	return imagePath, nil
+	alias, _, _ := strings.Cut(strings.TrimPrefix(url, "/assets/"), "/")
+	if err := project.ValidateAlias(alias); err != nil {
+		return "", "", nil, fmt.Errorf("invalid project alias: %w", err)
+	}
+	data, err = asset.ReadAsset(r.vault, alias, hash, ext)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("reading asset: %w", err)
+	}
+	return hash, ext, data, nil
 }
-

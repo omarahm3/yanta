@@ -179,9 +179,12 @@ export function useJournalController({
 		loadDates();
 	}, [projectAlias, notifyError]);
 
-	// Reset highlighted index when entries change
 	useEffect(() => {
 		setHighlightedIndex(0);
+	}, [projectAlias, date]);
+
+	useEffect(() => {
+		setHighlightedIndex((prev) => Math.min(prev, Math.max(0, entries.length - 1)));
 	}, [entries]);
 
 	const sidebarSections = useSidebarSections({
@@ -259,12 +262,13 @@ export function useJournalController({
 					});
 				} catch (err) {
 					BackendLogger.error("Failed to delete entries:", err);
+					notifyError("Failed to delete journal entries");
 				} finally {
 					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
 				}
 			},
 		});
-	}, [deleteEntry, restoreEntries, clearSelection, notifySuccess]);
+	}, [deleteEntry, restoreEntries, clearSelection, notifySuccess, notifyError]);
 
 	// Open promote dialog for selected entries
 	const handlePromoteSelected = useCallback(async () => {
@@ -331,21 +335,16 @@ export function useJournalController({
 		notifyError,
 	]);
 
-	// Escape handler for clearing selection or closing dialog
 	useEffect(() => {
 		const handleEsc = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				if (confirmDialog.isOpen) {
-					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-				} else if (selectedIdsRef.current.size > 0 && useDialogStore.getState().openCount === 0) {
-					// Modals handle their own Escape; never clear the selection behind them.
-					clearSelection();
-				}
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if (selectedIdsRef.current.size > 0 && useDialogStore.getState().openCount === 0) {
+				clearSelection();
 			}
 		};
 		window.addEventListener("keydown", handleEsc);
 		return () => window.removeEventListener("keydown", handleEsc);
-	}, [clearSelection, confirmDialog.isOpen]);
+	}, [clearSelection]);
 
 	const goToPrevDay = useCallback(() => {
 		setDate(addDaysLocalString(date, -1));

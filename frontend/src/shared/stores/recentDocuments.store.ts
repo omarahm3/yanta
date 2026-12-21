@@ -5,8 +5,9 @@ import type { PersistStorage } from "zustand/middleware";
 import { persist } from "zustand/middleware";
 import { getDocument } from "../services/DocumentService";
 import { BackendLogger } from "../utils/backendLogger";
+import { vaultStorageKey } from "../utils/vaultStorageKey";
 
-const STORAGE_KEY = "yanta_recent_documents";
+const STORAGE_KEY = vaultStorageKey("yanta_recent_documents");
 const MAX_RECENT_DOCUMENTS = 10;
 
 export interface RecentDocument {
@@ -35,6 +36,7 @@ interface RecentDocumentsState {
 	documents: RecentDocument[];
 	addRecentDocument: (doc: Omit<RecentDocument, "lastOpened">) => void;
 	removeRecentDocument: (path: string) => void;
+	renameRecentDocument: (oldPath: string, newPath: string, projectAlias: string) => void;
 	clearRecentDocuments: () => void;
 	updateRecentDocumentTitle: (path: string, title: string) => void;
 	setDocuments: (docs: RecentDocument[]) => void;
@@ -77,6 +79,34 @@ function parseStoredDocuments(raw: string): RecentDocument[] | null {
 	} catch {
 		return null;
 	}
+}
+
+async function refreshRecentDocuments(docs: RecentDocument[]): Promise<void> {
+	const results = await Promise.all(
+		docs.map(async (doc): Promise<[string, string | null]> => {
+			try {
+				const fetched = await getDocument(doc.path);
+				if (fetched.deletedAt) return [doc.path, null];
+				return [doc.path, fetched.title || doc.title];
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err ?? "");
+				if (message.includes("document not found")) {
+					BackendLogger.info("[useRecentDocuments] dropping stale recent:", doc.path);
+					return [doc.path, null];
+				}
+				BackendLogger.error("[useRecentDocuments] Error fetching document:", err);
+				return [doc.path, doc.title];
+			}
+		}),
+	);
+	const titles = new Map(results);
+	const { documents, setDocuments } = useRecentDocumentsStore.getState();
+	const next = documents.flatMap((d) => {
+		if (!titles.has(d.path)) return [d];
+		const title = titles.get(d.path);
+		return title == null ? [] : [{ ...d, title }];
+	});
+	if (!areRecentDocumentsEqual(next, documents)) setDocuments(next);
 }
 
 const recentDocumentsStorage: PersistStorage<{ documents: RecentDocument[] }> = {
@@ -134,6 +164,16 @@ export const useRecentDocumentsStore = create<RecentDocumentsState>()(
 					documents: state.documents.filter((d) => d.path !== path),
 				}));
 			},
+			renameRecentDocument: (oldPath, newPath, projectAlias) => {
+				set((state) => {
+					if (!state.documents.some((d) => d.path === oldPath)) return state;
+					return {
+						documents: state.documents
+							.filter((d) => d.path !== newPath)
+							.map((d) => (d.path === oldPath ? { ...d, path: newPath, projectAlias } : d)),
+					};
+				});
+			},
 			clearRecentDocuments: () => {
 				try {
 					localStorage.removeItem(STORAGE_KEY);
@@ -158,6 +198,9 @@ export const useRecentDocumentsStore = create<RecentDocumentsState>()(
 			name: STORAGE_KEY,
 			storage: recentDocumentsStorage,
 			partialize: (s) => ({ documents: s.documents }),
+			onRehydrateStorage: () => (state) => {
+				if (state && state.documents.length > 0) void refreshRecentDocuments(state.documents);
+			},
 		},
 	),
 );
@@ -175,8 +218,7 @@ export function useRecentDocuments(): UseRecentDocumentsReturn {
 	const removeRecentDocument = useRecentDocumentsStore((s) => s.removeRecentDocument);
 	const clearRecentDocuments = useRecentDocumentsStore((s) => s.clearRecentDocuments);
 	const updateRecentDocumentTitle = useRecentDocumentsStore((s) => s.updateRecentDocumentTitle);
-	const setDocuments = useRecentDocumentsStore((s) => s.setDocuments);
-	const documentsPathSignature = useMemo(() => documents.map((d) => d.path).join("|"), [documents]);
+	const renameRecentDocument = useRecentDocumentsStore((s) => s.renameRecentDocument);
 
 	// Cross-tab sync + event subscriptions: single effect for external listeners
 	useEffect(() => {
@@ -196,48 +238,18 @@ export function useRecentDocuments(): UseRecentDocumentsReturn {
 				removeRecentDocument(ev.data.path);
 			}
 		});
+		const unsubMoved = Events.On("yanta/entry/moved", (ev) => {
+			if (ev.data?.path && ev.data?.newPath) {
+				renameRecentDocument(ev.data.path, ev.data.newPath, ev.data.newPath.split("/")[1]);
+			}
+		});
 		return () => {
 			window.removeEventListener("storage", handleStorage);
 			unsubUpdated();
 			unsubDeleted();
+			unsubMoved();
 		};
-	}, [updateRecentDocumentTitle, removeRecentDocument]);
-
-	// Fetch fresh titles for stored documents and persist to store
-	useEffect(() => {
-		if (documents.length === 0) return;
-
-		let cancelled = false;
-
-		Promise.all(
-			documents.map(async (doc) => {
-				try {
-					const fetched = await getDocument(doc.path);
-					if (fetched.deletedAt) return null;
-					return { ...doc, title: fetched.title || doc.title };
-				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err ?? "");
-					if (message.includes("document not found")) {
-						BackendLogger.info("[useRecentDocuments] dropping stale recent:", doc.path);
-					} else {
-						BackendLogger.error("[useRecentDocuments] Error fetching document:", err);
-					}
-					return null;
-				}
-			}),
-		).then((results) => {
-			if (cancelled) return;
-			const validated = results.filter((d): d is RecentDocument => d !== null);
-			if (areRecentDocumentsEqual(validated, documents)) {
-				return;
-			}
-			setDocuments(validated);
-		});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [documentsPathSignature, setDocuments]);
+	}, [updateRecentDocumentTitle, removeRecentDocument, renameRecentDocument]);
 
 	return useMemo<UseRecentDocumentsReturn>(
 		() => ({

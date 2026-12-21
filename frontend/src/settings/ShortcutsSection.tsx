@@ -119,9 +119,7 @@ export const ShortcutsSection = React.forwardRef<HTMLDivElement, ShortcutsSectio
 				setShowShortcutReference(false);
 			}
 		}, [reducedEffects]);
-		const isWindows = platform === "windows";
 		const isLinux = platform === "linux";
-		const isMac = platform === "darwin";
 
 		const handleHotkeyChange = (hotkey: string) => {
 			onHotkeyConfigChange({
@@ -193,98 +191,44 @@ export const ShortcutsSection = React.forwardRef<HTMLDivElement, ShortcutsSectio
 								Global Hotkeys
 							</Heading>
 
-							{isWindows && (
-								<div className="space-y-4">
-									<Text size="sm" variant="dim" className="mb-4">
-										Configure system-wide hotkeys that work even when YANTA is in the background.
-									</Text>
+							<div className="space-y-4">
+								<Text size="sm" variant="dim" className="mb-4">
+									Configure system-wide hotkeys that work even when YANTA is in the background.
+								</Text>
 
-									{/* Quick Capture Hotkey */}
-									<div className="rounded-lg bg-bg-dark p-4">
-										<div className="mb-3">
-											<div className="text-sm font-medium text-text">Quick Capture</div>
-											<div className="text-xs text-text-dim">
-												Click the input below and press your desired hotkey. It saves as soon as you press a
-												valid combination; press Esc to cancel.
-											</div>
-										</div>
-										<HotkeyEditor
-											value={hotkeyConfig.quickCaptureHotkey}
-											enabled={hotkeyConfig.quickCaptureEnabled}
-											onValueChange={handleHotkeyChange}
-											onEnabledChange={handleEnabledChange}
-											error={hotkeyError}
-										/>
-									</div>
-
-									{/* Restore Window Info */}
-									<div className="rounded-lg bg-bg-dark p-3">
-										<div className="text-sm text-text">Restore Window</div>
-										<div className="text-xs text-text-dim">
-											Press <span className="font-mono text-text-bright">Ctrl+Shift+Y</span> to show and focus
-											the main YANTA window when it's hidden.
-										</div>
-									</div>
-								</div>
-							)}
-
-							{(isLinux || isMac) && (
+								{/* Quick Capture Hotkey */}
 								<div className="rounded-lg bg-bg-dark p-4">
-									<div className="space-y-3">
-										<Text size="sm" variant="dim">
-											Global hotkeys require platform-specific configuration on {isMac ? "macOS" : "Linux"}.
-										</Text>
-
-										<div className="rounded-md bg-bg p-3">
-											<div className="text-sm font-medium text-text mb-2">Quick Capture Command</div>
-											<div className="font-mono text-sm text-accent bg-bg-dark p-2 rounded">yanta --quick</div>
+									<div className="mb-3">
+										<div className="text-sm font-medium text-text">Quick Capture</div>
+										<div className="text-xs text-text-dim">
+											Click the input below or press Enter on it, then press your desired hotkey. It saves as
+											soon as you press a valid combination; press Esc to cancel.
 										</div>
+									</div>
+									<HotkeyEditor
+										label="Quick Capture"
+										value={hotkeyConfig.quickCaptureHotkey}
+										enabled={hotkeyConfig.quickCaptureEnabled}
+										onValueChange={handleHotkeyChange}
+										onEnabledChange={handleEnabledChange}
+										error={hotkeyError}
+									/>
+								</div>
 
-										{isLinux && (
-											<div className="space-y-2">
-												<div className="text-sm font-medium text-text">Configuration Guide (Linux)</div>
-												<ul className="text-xs text-text-dim space-y-1 list-disc list-inside">
-													<li>
-														<strong>GNOME:</strong> Settings → Keyboard → Custom Shortcuts
-													</li>
-													<li>
-														<strong>KDE:</strong> System Settings → Shortcuts → Custom Shortcuts
-													</li>
-													<li>
-														<strong>i3/Sway:</strong> Add{" "}
-														<code className="text-text-bright">bindsym $mod+n exec yanta --quick</code> to config
-													</li>
-													<li>
-														<strong>Hyprland:</strong> Add{" "}
-														<code className="text-text-bright">bind = $mainMod, N, exec, yanta --quick</code> to
-														config
-													</li>
-												</ul>
-											</div>
-										)}
-
-										{isMac && (
-											<div className="space-y-2">
-												<div className="text-sm font-medium text-text">Configuration Guide (macOS)</div>
-												<ul className="text-xs text-text-dim space-y-1 list-disc list-inside">
-													<li>
-														<strong>System Settings:</strong> Keyboard → Keyboard Shortcuts → Services
-													</li>
-													<li>
-														<strong>Raycast:</strong> Create a script command with your preferred hotkey
-													</li>
-													<li>
-														<strong>Alfred:</strong> Create a workflow with Terminal command
-													</li>
-													<li>
-														<strong>Hammerspoon:</strong> Use{" "}
-														<code className="text-text-bright">hs.hotkey.bind()</code> with os.execute
-													</li>
-												</ul>
-											</div>
-										)}
+								{/* Restore Window Info */}
+								<div className="rounded-lg bg-bg-dark p-3">
+									<div className="text-sm text-text">Restore Window</div>
+									<div className="text-xs text-text-dim">
+										Press <span className="font-mono text-text-bright">Ctrl+Shift+Y</span> to show and focus
+										the main YANTA window when it's hidden.
 									</div>
 								</div>
+							</div>
+
+							{isLinux && (
+								<Text size="xs" variant="dim" className="mt-3">
+									On Wayland your desktop may ask you to confirm or change these bindings.
+								</Text>
 							)}
 						</div>
 
@@ -362,6 +306,7 @@ export const ShortcutsSection = React.forwardRef<HTMLDivElement, ShortcutsSectio
 																	<div className="flex items-center gap-2">
 																		{onShortcutOverride ? (
 																			<HotkeyInput
+																				label={shortcut.action}
 																				value={currentKey}
 																				onChange={(key) => onShortcutOverride(shortcut.id, key)}
 																				placeholder="Click and press keys..."

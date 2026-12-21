@@ -55,6 +55,11 @@ export function useDocumentHotkeysConfig({
 	const document = shortcuts.document;
 
 	return useMemo(() => {
+		const isEditorTarget = (event: KeyboardEvent) => {
+			const dom = editorRef.current?.prosemirrorView?.dom;
+			return dom !== undefined && event.target instanceof Node && dom.contains(event.target);
+		};
+
 		const saveHotkey: HotkeyConfig = {
 			...document.save,
 			handler: (event: KeyboardEvent) => {
@@ -110,7 +115,7 @@ export function useDocumentHotkeysConfig({
 					}
 					void handleExportToMarkdown();
 				},
-				allowInInput: true,
+				allowInInput: false,
 				capture: true,
 			},
 			{
@@ -157,7 +162,7 @@ export function useDocumentHotkeysConfig({
 			{
 				...document.deleteBlock,
 				handler: (event: KeyboardEvent) => {
-					if (!isActivePaneRef.current) return false;
+					if (!isActivePaneRef.current || !isEditorTarget(event)) return false;
 					event.preventDefault();
 					event.stopPropagation();
 					if (isArchived) {
@@ -172,7 +177,7 @@ export function useDocumentHotkeysConfig({
 			{
 				...document.moveBlockUp,
 				handler: (event: KeyboardEvent) => {
-					if (!isActivePaneRef.current) return false;
+					if (!isActivePaneRef.current || !isEditorTarget(event)) return false;
 					event.preventDefault();
 					event.stopPropagation();
 					if (isArchived) {
@@ -187,7 +192,7 @@ export function useDocumentHotkeysConfig({
 			{
 				...document.moveBlockDown,
 				handler: (event: KeyboardEvent) => {
-					if (!isActivePaneRef.current) return false;
+					if (!isActivePaneRef.current || !isEditorTarget(event)) return false;
 					event.preventDefault();
 					event.stopPropagation();
 					if (isArchived) {
@@ -202,7 +207,7 @@ export function useDocumentHotkeysConfig({
 			{
 				...document.duplicateBlock,
 				handler: (event: KeyboardEvent) => {
-					if (!isActivePaneRef.current) return false;
+					if (!isActivePaneRef.current || !isEditorTarget(event)) return false;
 					event.preventDefault();
 					event.stopPropagation();
 					if (isArchived) {

@@ -27,6 +27,8 @@ type AssetInfo struct {
 	AlreadyExist bool
 }
 
+var ImageExtensions = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true}
+
 func ComputeHash(data []byte) string {
 	hash := sha256.Sum256(data)
 	return hex.EncodeToString(hash[:])

@@ -17,7 +17,7 @@ vi.mock("../shared/services/DocumentService", () => ({
 	),
 }));
 
-const STORAGE_KEY = "yanta_recent_documents";
+const STORAGE_KEY = "yanta_recent_documents:test";
 
 describe("useRecentDocuments", () => {
 	beforeEach(() => {
@@ -429,6 +429,34 @@ describe("useRecentDocuments", () => {
 			vi.useFakeTimers();
 		});
 
+		it("should repoint a doc when yanta/entry/moved fires for a matching doc", async () => {
+			vi.clearAllTimers();
+			vi.useRealTimers();
+			const existingDocs = [
+				{ path: "projects/@a/doc-1.json", title: "Doc 1", projectAlias: "@a", lastOpened: 1000 },
+				{ path: "projects/@a/doc-2.json", title: "Doc 2", projectAlias: "@a", lastOpened: 2000 },
+			];
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(existingDocs));
+			await useRecentDocumentsStore.persist.rehydrate();
+
+			const { result } = renderHook(() => useRecentDocuments());
+
+			await waitFor(() => {
+				expect(result.current.recentDocuments).toHaveLength(2);
+			});
+
+			const onMoved = getEventCallback("yanta/entry/moved");
+			act(() => {
+				onMoved({ data: { path: "projects/@a/doc-1.json", newPath: "projects/@b/doc-1.json" } });
+			});
+
+			expect(result.current.recentDocuments).toEqual([
+				{ path: "projects/@b/doc-1.json", title: "Doc 1", projectAlias: "@b", lastOpened: 1000 },
+				existingDocs[1],
+			]);
+			vi.useFakeTimers();
+		});
+
 		it("should be a no-op when yanta/entry/deleted fires for a non-matching path", async () => {
 			vi.clearAllTimers();
 			vi.useRealTimers();
@@ -452,5 +480,52 @@ describe("useRecentDocuments", () => {
 			expect(result.current.recentDocuments).toEqual(existingDocs);
 			vi.useFakeTimers();
 		});
+	});
+
+	describe("title validation", () => {
+		it("keeps a recent when getDocument rejects with a non-not-found error", async () => {
+			vi.clearAllTimers();
+			vi.useRealTimers();
+			const documentService = await import("../shared/services/DocumentService");
+			const getDocumentMock = vi.mocked(documentService.getDocument);
+			getDocumentMock.mockRejectedValueOnce(new Error("database is locked"));
+			const existingDocs = [
+				{ path: "/doc1", title: "Doc 1", projectAlias: "proj1", lastOpened: 1000 },
+			];
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(existingDocs));
+			await useRecentDocumentsStore.persist.rehydrate();
+
+			const { result } = renderHook(() => useRecentDocuments());
+
+			await waitFor(() => {
+				expect(getDocumentMock).toHaveBeenCalledWith("/doc1");
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+
+			expect(result.current.recentDocuments).toEqual(existingDocs);
+			vi.useFakeTimers();
+		});
+	});
+});
+
+describe("profile isolation", () => {
+	afterEach(() => {
+		window.__YANTA_PROFILE__ = "test";
+		localStorage.clear();
+	});
+
+	it("namespaces persisted recents by YANTA_HOME profile", async () => {
+		localStorage.clear();
+		window.__YANTA_PROFILE__ = "a";
+		vi.resetModules();
+		const { useRecentDocumentsStore: store } = await import("../shared/stores/recentDocuments.store");
+		store.getState().addRecentDocument({ path: "/doc1", title: "Doc 1", projectAlias: "proj1" });
+		window.__YANTA_PROFILE__ = "b";
+
+		expect(localStorage.getItem("yanta_recent_documents:a")).toContain("/doc1");
+		expect(localStorage.getItem("yanta_recent_documents:b")).toBeNull();
+		expect(localStorage.getItem("yanta_recent_documents")).toBeNull();
 	});
 });

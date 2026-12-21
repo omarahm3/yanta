@@ -7,6 +7,8 @@ interface UseDocumentEscapeHandlingProps {
 	onNavigateBack: () => void;
 	/** When false (e.g. another pane is active), only blur; do not navigate back. Default true. */
 	isActivePane?: boolean;
+	isFindOpen: boolean;
+	onCloseFind: () => void;
 }
 
 interface UseDocumentEscapeHandlingReturn {
@@ -30,9 +32,19 @@ export const useDocumentEscapeHandling = ({
 	editorRef,
 	onNavigateBack,
 	isActivePane = true,
+	isFindOpen,
+	onCloseFind,
 }: UseDocumentEscapeHandlingProps): UseDocumentEscapeHandlingReturn => {
 	const handleEscape = useCallback(
 		(e: KeyboardEvent) => {
+			if (isFindOpen) {
+				e.preventDefault();
+				e.stopPropagation();
+				onCloseFind();
+				editorRef.current?.focus();
+				return;
+			}
+
 			const editor = editorRef.current;
 			if (!editor) {
 				if (isActivePane) {
@@ -52,7 +64,7 @@ export const useDocumentEscapeHandling = ({
 				onNavigateBack();
 			}
 		},
-		[editorRef, onNavigateBack, isActivePane],
+		[editorRef, onNavigateBack, isActivePane, isFindOpen, onCloseFind],
 	);
 
 	const handleUnfocus = useCallback(

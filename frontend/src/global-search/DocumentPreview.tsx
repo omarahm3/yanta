@@ -1,9 +1,12 @@
+import type React from "react";
 import { useMemo } from "react";
 import {
 	useEditorBlockSpecs,
 	useEditorStyleSpecs,
 } from "../editor/extensions/registry/editorExtensionRegistry";
 import { blocksJsonToPreviewHTML } from "../editor/preview";
+import { useNotification } from "../shared/hooks";
+import { openExternalUrl } from "../shared/utils/openExternalUrl";
 import "./preview.css";
 
 interface DocumentPreviewProps {
@@ -19,11 +22,22 @@ interface DocumentPreviewProps {
 export function DocumentPreview({ blocksJson }: DocumentPreviewProps) {
 	const blockSpecs = useEditorBlockSpecs();
 	const styleSpecs = useEditorStyleSpecs();
+	const { error: notifyError } = useNotification();
 
 	const html = useMemo(
 		() => blocksJsonToPreviewHTML(blocksJson, blockSpecs, styleSpecs),
 		[blocksJson, blockSpecs, styleSpecs],
 	);
+
+	const handleLinkActivate = (event: React.MouseEvent<HTMLDivElement>) => {
+		if (!(event.target instanceof Element)) return;
+		const href = event.target.closest("a[href]")?.getAttribute("href");
+		if (!href) return;
+		event.preventDefault();
+		void openExternalUrl(href).then((result) => {
+			if (!result.ok) notifyError("Couldn't open link in your default browser.");
+		});
+	};
 
 	if (!html) {
 		return <p className="px-4 py-3 text-sm text-text-dim">This document is empty.</p>;
@@ -32,7 +46,9 @@ export function DocumentPreview({ blocksJson }: DocumentPreviewProps) {
 	return (
 		<div
 			className="gs-preview h-full overflow-y-auto px-4 py-3"
-			// biome-ignore lint/security/noDangerouslySetInnerHtml: HTML is produced by BlockNote's exporter from the user's own document blocks
+			onClick={handleLinkActivate}
+			onAuxClick={handleLinkActivate}
+			// biome-ignore lint/security/noDangerouslySetInnerHtml: unsafe URLs are stripped in blocksJsonToPreviewHTML and link clicks are routed through openExternalUrl
 			dangerouslySetInnerHTML={{ __html: html }}
 		/>
 	);

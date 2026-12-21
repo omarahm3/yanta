@@ -3,6 +3,7 @@ package commandline
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -142,12 +143,8 @@ func (dc *DocumentCommands) registerCommands() {
 		dc.handleUnarchive,
 	)
 	dc.parser.MustRegister(
-		formatCommand(string(DocumentCommandDelete), `\s+(.+?)(?:\s+--(force|hard))+$`),
+		formatCommand(string(DocumentCommandDelete), `\s+(.+?)((?:\s+--(?:force|hard))+)$`),
 		dc.handleDeleteWithFlags,
-	)
-	dc.parser.MustRegister(
-		formatCommand(string(DocumentCommandDelete), `\s+(.+)\s+--force$`),
-		dc.handleDeleteForce,
 	)
 	dc.parser.MustRegister(
 		formatCommand(string(DocumentCommandDelete), `\s+(.+)$`),
@@ -404,61 +401,6 @@ func (dc *DocumentCommands) handleDelete(matches []string, fullCommand string) (
 	}, nil
 }
 
-func (dc *DocumentCommands) handleDeleteForce(
-	matches []string,
-	fullCommand string,
-) (*Result, error) {
-	pathsInput := strings.TrimSpace(matches[1])
-	if pathsInput == "" {
-		return &Result{
-			Success: false,
-			Message: "usage: delete <path> --force",
-		}, nil
-	}
-
-	var paths []string
-	if strings.Contains(pathsInput, ",") {
-		parts := strings.Split(pathsInput, ",")
-		for _, part := range parts {
-			trimmed := strings.TrimSpace(part)
-			if trimmed != "" {
-				paths = append(paths, trimmed)
-			}
-		}
-	} else {
-		paths = []string{pathsInput}
-	}
-
-	if len(paths) == 0 {
-		return &Result{
-			Success: false,
-			Message: "no valid paths provided",
-		}, nil
-	}
-
-	for _, path := range paths {
-		if err := dc.docSvc.SoftDelete(context.Background(), path); err != nil {
-			return &Result{
-				Success: false,
-				Message: fmt.Sprintf("failed to delete document %s: %v", path, err),
-			}, nil
-		}
-	}
-
-	message := "document deleted"
-	if len(paths) > 1 {
-		message = fmt.Sprintf("%d documents deleted", len(paths))
-	}
-
-	return &Result{
-		Success: true,
-		Message: message,
-		Data: DocumentResultData{
-			Flags: []string{"--force"},
-		},
-	}, nil
-}
-
 func (dc *DocumentCommands) handleDeleteWithFlags(
 	matches []string,
 	fullCommand string,
@@ -471,7 +413,9 @@ func (dc *DocumentCommands) handleDeleteWithFlags(
 		}, nil
 	}
 
-	hasHard := strings.Contains(fullCommand, "--hard")
+	flags := strings.Fields(matches[2])
+	hasHard := slices.Contains(flags, "--hard")
+	hasForce := slices.Contains(flags, "--force")
 
 	var paths []string
 	if strings.Contains(pathsInput, ",") {
@@ -490,6 +434,25 @@ func (dc *DocumentCommands) handleDeleteWithFlags(
 		return &Result{
 			Success: false,
 			Message: "no valid paths provided",
+		}, nil
+	}
+
+	if hasHard && !hasForce {
+		message := "Confirm permanently deleting "
+		if len(paths) == 1 {
+			message += "document"
+		} else {
+			message += fmt.Sprintf("%d documents", len(paths))
+		}
+		return &Result{
+			Success: true,
+			Message: message,
+			Data: DocumentResultData{
+				DocumentPath:         pathsInput,
+				RequiresConfirmation: true,
+				ConfirmationCommand:  fmt.Sprintf("delete %s --force --hard", pathsInput),
+				Flags:                []string{"--hard"},
+			},
 		}, nil
 	}
 

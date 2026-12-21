@@ -5,6 +5,7 @@ import {
 	formatShortcutKeyForDisplay,
 	GLOBAL_COMMANDS,
 	getHelpShortcutsFromMerged,
+	LEADER_SHORTCUTS,
 } from "@/config/public";
 import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { useHotkeyContext } from "../../hotkeys";
@@ -131,9 +132,9 @@ export function useHelpModalController(): UseHelpModalControllerResult {
 	});
 
 	const allHotkeys = useMemo(() => {
-		if (pageName === "SETTINGS") return [];
+		if (!isOpen || pageName === "SETTINGS") return [];
 		return getRegisteredHotkeys().filter((h) => h.description && h.description !== "Toggle help");
-	}, [getRegisteredHotkeys, pageName]);
+	}, [getRegisteredHotkeys, pageName, isOpen]);
 
 	const sections: HelpSectionData[] = useMemo(() => {
 		const fromConfig = getHelpShortcutsFromMerged(shortcuts);
@@ -142,18 +143,15 @@ export function useHelpModalController(): UseHelpModalControllerResult {
 			description: cmd.description,
 		}));
 		const sectionMap: Record<HelpSectionId, { key: string; description: string }[]> = {
-			global: fromConfig.global,
-			navigation: [
-				{ key: formatShortcutKeyForDisplay("ctrl+j"), description: "Go to Journal" },
-				{ key: formatShortcutKeyForDisplay("mod+T"), description: "Jump to Today" },
-				{ key: formatShortcutKeyForDisplay("ctrl+e"), description: "Recent Documents" },
-				{ key: formatShortcutKeyForDisplay("ctrl+Tab"), description: "Switch to last project" },
-				{ key: formatShortcutKeyForDisplay("ctrl+d"), description: "Go to Documents" },
-			],
+			global: [...fromConfig.global, { key: "F8", description: "Focus notifications (reach Undo)" }],
+			navigation: Object.values(LEADER_SHORTCUTS).map((d) => ({
+				key: formatShortcutKeyForDisplay(d.key),
+				description: d.description,
+			})),
 			documents: fromConfig.documents,
 			journal: fromConfig.journal,
 			editor: [...fromConfig.editor, ...editorCommands],
-			git: [{ key: formatShortcutKeyForDisplay("ctrl+shift+s"), description: "Git Sync" }],
+			git: [],
 		};
 
 		const existingKeys = new Set(

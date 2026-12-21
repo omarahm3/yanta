@@ -40,6 +40,11 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Fail closed before any request carries the bearer token: a stale file may
+	// point at a port another local user has since bound.
+	if disc.PID <= 0 || !processAlive(disc.PID) {
+		return fmt.Errorf("Yanta isn't running: %s references PID %d, which is gone (stale discovery file). Start Yanta and enable its MCP server (Settings → MCP Server)", config.MCPDiscoveryPath(), disc.PID)
+	}
 
 	// Connect to the running Yanta MCP server as a client, injecting the bearer
 	// token on every request.
@@ -50,12 +55,6 @@ func Run(ctx context.Context) error {
 	}
 	upstream, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		// A stale discovery file (app crashed without cleaning up) points at a
-		// dead endpoint. If its PID is gone, say so plainly instead of leaking a
-		// raw connection-refused; otherwise fall back to the generic message.
-		if disc.PID > 0 && !processAlive(disc.PID) {
-			return fmt.Errorf("Yanta isn't running: %s references PID %d, which is gone (stale discovery file). Start Yanta and enable its MCP server (Settings → MCP Server)", config.MCPDiscoveryPath(), disc.PID)
-		}
 		return fmt.Errorf("cannot reach Yanta at %s — is the app running with its MCP server enabled? (%w)", disc.URL, err)
 	}
 	defer func() {

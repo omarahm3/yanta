@@ -28,6 +28,7 @@ export interface DocumentMeta {
 	aliases: string[];
 	created: string;
 	updated: string;
+	archived?: boolean;
 }
 
 export type DocumentKind = "document" | "canvas";
@@ -82,6 +83,22 @@ export interface SaveDocumentRequest {
 	assets?: Record<string, string>;
 	tags: string[];
 	expectedHash?: string;
+	recreate?: boolean;
+}
+
+function parseTimestamp(value: string, field: "created_at" | "updated_at", path: string): Date {
+	const date = new Date(value);
+	if (value === "" || Number.isNaN(date.getTime())) {
+		throw new Error(`Document ${path}: invalid ${field} "${value}"`);
+	}
+	return date;
+}
+
+function parseKind(value: string, path: string): DocumentKind {
+	if (value === "document" || value === "canvas") {
+		return value;
+	}
+	throw new Error(`Document ${path}: invalid kind "${value}"`);
 }
 
 export function documentFromModel(model: documentModels.Document): Document {
@@ -89,11 +106,11 @@ export function documentFromModel(model: documentModels.Document): Document {
 		path: model.path,
 		projectAlias: model.project_alias,
 		title: model.title || "Untitled",
-		kind: (model.kind || "document") as DocumentKind,
+		kind: parseKind(model.kind, model.path),
 		blocks: [],
 		tags: model.tags || [],
-		created: new Date(model.created_at || Date.now()),
-		updated: new Date(model.updated_at || Date.now()),
+		created: parseTimestamp(model.created_at, "created_at", model.path),
+		updated: parseTimestamp(model.updated_at, "updated_at", model.path),
 		deletedAt: model.deleted_at || undefined,
 		hasCode: model.has_code || false,
 		hasImages: model.has_images || false,
@@ -110,7 +127,7 @@ export function documentWithTagsFromModel(
 	const file = model.File;
 	const blocks = file?.blocks || [];
 	const tags = model.Tags || [];
-	const kind = (model.kind || file?.kind || "document") as DocumentKind;
+	const kind = parseKind(model.kind, model.path);
 
 	let scene: ExcalidrawScene | undefined;
 	if (file?.scene != null) {
@@ -147,8 +164,8 @@ export function documentWithTagsFromModel(
 		scene,
 		assets,
 		tags: tags,
-		created: new Date(model.created_at || Date.now()),
-		updated: new Date(model.updated_at || Date.now()),
+		created: parseTimestamp(model.created_at, "created_at", model.path),
+		updated: parseTimestamp(model.updated_at, "updated_at", model.path),
 		deletedAt: model.deleted_at || undefined,
 		hasCode: model.has_code || false,
 		hasImages: model.has_images || false,

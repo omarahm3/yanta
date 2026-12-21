@@ -26,10 +26,8 @@ export const useProjectSwitchNotification = (): void => {
 					return;
 				}
 
-				// Show notification (fall back to name when alias is missing)
 				if (currentProject) {
-					const identifier = currentProject.alias ? `@${currentProject.alias}` : currentProject.name;
-					success(`Switched to ${identifier}`);
+					success(`Switched to ${currentProject.alias}`);
 				}
 			},
 		);

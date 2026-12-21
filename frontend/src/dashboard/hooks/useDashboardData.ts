@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useDocumentContext } from "../../document";
 import { useProjectContext } from "../../project";
+import { useNotification } from "../../shared/hooks";
 import type { Document } from "../../shared/types/Document";
 import type { Project } from "../../shared/types/Project";
 
@@ -21,7 +22,17 @@ export function useDashboardData({
 	showArchived,
 }: UseDashboardDataOptions): UseDashboardDataResult {
 	const { currentProject, isLoading: projectsLoading, projects } = useProjectContext();
-	const { documents, loadDocuments, isLoading: documentsLoading } = useDocumentContext();
+	const {
+		documents,
+		loadDocuments,
+		isLoading: documentsLoading,
+		error: documentsError,
+	} = useDocumentContext();
+	const { error: notifyError } = useNotification();
+
+	useEffect(() => {
+		if (documentsError) notifyError(documentsError);
+	}, [documentsError, notifyError]);
 
 	const currentProjectRef = useRef(currentProject);
 	const showArchivedRef = useRef(showArchived);

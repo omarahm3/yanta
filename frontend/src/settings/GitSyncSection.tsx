@@ -179,7 +179,7 @@ const ConflictRecovery: React.FC<{ files: string[]; dataDir: string }> = ({ file
 	// leaves markers on disk.
 	const hasMarkers = files.length > 0;
 	const commands = hasMarkers
-		? `cd "${dataDir}"\ngit status                 # list the conflicts\n# remove the <<<<<<< markers in the files above, then:\ngit add -A && git commit`
+		? `cd "${dataDir}"\ngit status                 # list the conflicts\n# remove the <<<<<<< markers in the files above, then:\ngit add -u && git commit`
 		: `cd "${dataDir}"\ngit pull --rebase          # reconcile with the remote\n# fix any conflicts it reports, then:\ngit rebase --continue`;
 
 	return (
@@ -235,7 +235,7 @@ const ConflictRecovery: React.FC<{ files: string[]; dataDir: string }> = ({ file
 // error while the panel sat on "Checking status…" forever.
 const RepoSetup: React.FC<{ dataDir: string }> = ({ dataDir }) => {
 	const [copied, setCopied] = React.useState(false);
-	const commands = `cd "${dataDir}"\ngit init\ngit add -A && git commit -m "Initial commit"\n# optional — back up off-device:\ngit remote add origin <your-repo-url>`;
+	const commands = `cd "${dataDir}"\ngit init\ngit add -- vault && git commit -m "Initial commit"\n# optional — back up off-device:\ngit remote add origin <your-repo-url>`;
 	const copy = async () => {
 		try {
 			await navigator.clipboard.writeText(commands);
@@ -478,7 +478,12 @@ export const GitSyncSection = React.forwardRef<HTMLDivElement, GitSyncSectionPro
 								<div className="text-sm text-text">Enable Git Sync</div>
 								<div className="text-xs text-text-dim">Automatically commit and back up your notes</div>
 							</div>
-							<Toggle checked={gitSyncEnabled} onChange={onGitSyncToggle} disabled={!gitInstalled} />
+							<Toggle
+								label="Enable Git Sync"
+								checked={gitSyncEnabled}
+								onChange={onGitSyncToggle}
+								disabled={!gitInstalled}
+							/>
 						</div>
 
 						{gitSyncEnabled && (
@@ -497,8 +502,11 @@ export const GitSyncSection = React.forwardRef<HTMLDivElement, GitSyncSectionPro
 
 								<div className="space-y-4 border-t border-border pt-4">
 									<div className="space-y-2">
-										<Label variant="uppercase">Auto-commit interval</Label>
+										<Label htmlFor="git-commit-interval" variant="uppercase">
+											Auto-commit interval
+										</Label>
 										<Select
+											id="git-commit-interval"
 											value={commitInterval.toString()}
 											onChange={(val) => onCommitIntervalChange(Number.parseInt(val, 10))}
 											options={commitIntervalOptions}
@@ -515,13 +523,21 @@ export const GitSyncSection = React.forwardRef<HTMLDivElement, GitSyncSectionPro
 												Requires a Git remote (origin) in your data directory
 											</div>
 										</div>
-										<Toggle checked={autoPush} onChange={onAutoPushToggle} disabled={!gitInstalled} />
+										<Toggle
+											label="Auto-push to remote"
+											checked={autoPush}
+											onChange={onAutoPushToggle}
+											disabled={!gitInstalled}
+										/>
 									</div>
 
 									<div className="space-y-2">
-										<Label variant="uppercase">Sync branch</Label>
+										<Label htmlFor="git-sync-branch" variant="uppercase">
+											Sync branch
+										</Label>
 										{branches.length > 0 ? (
 											<Select
+												id="git-sync-branch"
 												value={selectedBranchValue}
 												onChange={handleBranchSelect}
 												options={branchOptions}

@@ -1,5 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { EditorHandle } from "../../../editor/types";
 import { useDocumentHotkeysConfig } from "../useDocumentHotkeysConfig";
 
 vi.mock("@/config/usePreferencesOverrides", () => ({
@@ -23,6 +24,20 @@ vi.mock("@/config/usePreferencesOverrides", () => ({
 		},
 	}),
 }));
+
+function createEditorFixture() {
+	const dom = document.createElement("div");
+	const inside = document.createElement("p");
+	dom.appendChild(inside);
+	const editorRef = { current: { prosemirrorView: { dom } } as unknown as EditorHandle };
+	return { editorRef, inside };
+}
+
+function keyFrom(target: Node, init: KeyboardEventInit): KeyboardEvent {
+	const event = new KeyboardEvent("keydown", { cancelable: true, ...init });
+	Object.defineProperty(event, "target", { value: target });
+	return event;
+}
 
 describe("useDocumentHotkeysConfig - deleteBlock", () => {
 	it("registers a deleteBlock hotkey with ctrl+d", () => {
@@ -58,7 +73,7 @@ describe("useDocumentHotkeysConfig - deleteBlock", () => {
 
 	it("deleteBlock handler calls the deleteBlock callback", () => {
 		const isActivePaneRef = { current: true };
-		const editorRef = { current: null };
+		const { editorRef, inside } = createEditorFixture();
 		const deleteBlock = vi.fn();
 
 		const { result } = renderHook(() =>
@@ -86,10 +101,47 @@ describe("useDocumentHotkeysConfig - deleteBlock", () => {
 		const deleteHotkey = result.current.find((h) => h.key === "ctrl+d");
 		expect(deleteHotkey).toBeDefined();
 
-		const event = new KeyboardEvent("keydown", { key: "d", ctrlKey: true });
-		deleteHotkey?.handler(event);
+		deleteHotkey?.handler(keyFrom(inside, { key: "d", ctrlKey: true }));
 
 		expect(deleteBlock).toHaveBeenCalledTimes(1);
+	});
+
+	it("deleteBlock handler ignores keys from a text field outside the editor", () => {
+		const isActivePaneRef = { current: true };
+		const { editorRef } = createEditorFixture();
+		const deleteBlock = vi.fn();
+		const error = vi.fn();
+
+		const { result } = renderHook(() =>
+			useDocumentHotkeysConfig({
+				isActivePaneRef,
+				isArchived: true,
+				error,
+				saveNow: vi.fn(),
+				handleExportToMarkdown: vi.fn(),
+				handleExportToPDF: vi.fn(),
+				handleEscape: vi.fn(),
+				handleUnfocus: vi.fn(),
+				focusEditor: vi.fn(),
+				openFind: vi.fn(),
+				openReplace: vi.fn(),
+				deleteBlock,
+				moveBlockUp: vi.fn(),
+				moveBlockDown: vi.fn(),
+				duplicateBlock: vi.fn(),
+				toggleOutline: vi.fn(),
+				editorRef,
+			}),
+		);
+
+		const deleteHotkey = result.current.find((h) => h.key === "ctrl+d");
+		const event = keyFrom(document.createElement("input"), { key: "d", ctrlKey: true });
+		const returnValue = deleteHotkey?.handler(event);
+
+		expect(returnValue).toBe(false);
+		expect(deleteBlock).not.toHaveBeenCalled();
+		expect(error).not.toHaveBeenCalled();
+		expect(event.defaultPrevented).toBe(false);
 	});
 
 	it("deleteBlock handler does nothing when not active pane", () => {
@@ -129,7 +181,7 @@ describe("useDocumentHotkeysConfig - deleteBlock", () => {
 
 	it("deleteBlock handler shows error when archived", () => {
 		const isActivePaneRef = { current: true };
-		const editorRef = { current: null };
+		const { editorRef, inside } = createEditorFixture();
 		const deleteBlock = vi.fn();
 		const error = vi.fn();
 
@@ -156,8 +208,7 @@ describe("useDocumentHotkeysConfig - deleteBlock", () => {
 		);
 
 		const deleteHotkey = result.current.find((h) => h.key === "ctrl+d");
-		const event = new KeyboardEvent("keydown", { key: "d", ctrlKey: true });
-		deleteHotkey?.handler(event);
+		deleteHotkey?.handler(keyFrom(inside, { key: "d", ctrlKey: true }));
 
 		expect(deleteBlock).not.toHaveBeenCalled();
 		expect(error).toHaveBeenCalledWith("Restore the document before editing.");
@@ -206,5 +257,11 @@ describe("useDocumentHotkeysConfig - canvas gating", () => {
 		expect(result.current.length).toBeGreaterThan(1);
 		expect(result.current.find((h) => h.key === "Escape")).toBeDefined();
 		expect(result.current.find((h) => h.key === "ctrl+d")).toBeDefined();
+	});
+
+	it("leaves mod+e to the editor's inline-code mark when typing", () => {
+		const { result } = renderHook(() => useDocumentHotkeysConfig(baseOptions()));
+
+		expect(result.current.find((h) => h.key === "mod+e")?.allowInInput).toBe(false);
 	});
 });

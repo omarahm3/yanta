@@ -88,7 +88,7 @@ jobs:
       run: go install github.com/go-task/task/v3/cmd/task@latest
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Build Linux artifacts
       if: matrix.name == 'linux'
@@ -106,9 +106,10 @@ jobs:
     - name: Build macOS artifacts
       if: matrix.name == 'macos'
       env:
-        # Developer ID signing + notarization secrets. When unset (forks, PRs,
-        # or before the CEO provisions them) the build falls back to an unsigned
-        # .dmg — see docs/RELEASE-MACOS.md. A real release tag requires these.
+        # Developer ID signing + notarization secrets. When unset, an unsigned
+        # .dmg is built only for dev/prerelease versions; a clean X.Y.Z tag
+        # fails without them. See docs/RELEASE-MACOS.md.
+        MACOS_REQUIRE_SIGNING_FOR_RELEASE: '1'
         MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
         MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
         MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
@@ -204,3 +205,48 @@ jobs:
         name: macos-dmg${{ inputs.artifact_suffix }}
         path: build/dist/yanta-macos-*.dmg
         if-no-files-found: error
+
+  smoke-linux:
+    name: Smoke ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - image: ubuntu:24.04
+          artifact: linux-deb
+          install: apt-get update && apt-get install -y xvfb xauth dbus ./yanta_*.deb
+        - image: archlinux:latest
+          artifact: linux-arch
+          install: pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth dbus && pacman -U --noconfirm ./yanta-*.pkg.tar.zst
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - name: Download package
+      uses: actions/download-artifact@v7
+      with:
+        name: ${{ matrix.artifact }}${{ inputs.artifact_suffix }}
+
+    - name: Install package
+      run: ${{ matrix.install }}
+
+    - name: Resolve libraries
+      run: |
+        ldd /usr/local/bin/yanta | tee ldd.txt
+        ! grep -q 'not found' ldd.txt
+
+    - name: Launch
+      run: |
+        export YANTA_HOME=$(mktemp -d)
+        set +e
+        dbus-run-session -- xvfb-run -a timeout 20 /usr/local/bin/yanta
+        rc=$?
+        set -e
+        cat "$YANTA_HOME/logs/yanta.log" || true
+        [ "$rc" -eq 124 ] && grep -q 'starting YANTA' "$YANTA_HOME/logs/yanta.log"

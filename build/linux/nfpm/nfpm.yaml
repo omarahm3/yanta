@@ -6,7 +6,7 @@
 name: "yanta"
 arch: ${GOARCH}
 platform: "linux"
-version: "0.1.0"
+version: "${YANTA_VERSION}"
 section: "default"
 priority: "extra"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
@@ -24,24 +24,27 @@ contents:
   - src: "./build/linux/desktop"
     dst: "/usr/share/applications/yanta.desktop"
 
-# Default dependencies for Debian 12/Ubuntu 22.04+ with WebKit 4.1
+# Ubuntu 24.04+/Debian 13+ (glibc >= 2.38, GTK >= 4.10, webkitgtk-6.0)
 depends:
-  - libgtk-3-0
-  - libwebkit2gtk-4.1-0
+  - libc6 (>= 2.38)
+  - libgtk-4-1 (>= 4.10)
+  - libwebkitgtk-6.0-4
 
-# Distribution-specific overrides for different package formats and WebKit versions
+# Canvas image paste on Linux shells out to wl-paste (Wayland) or xclip (X11).
+recommends:
+  - wl-clipboard
+  - xclip
+
 overrides:
-  # RPM packages for RHEL/CentOS/AlmaLinux/Rocky Linux (WebKit 4.0)
   rpm:
     depends:
-      - gtk3
-      - webkit2gtk4.1
-  
-  # Arch Linux packages (WebKit 4.1)  
+      - gtk4
+      - webkitgtk6.0
+
   archlinux:
     depends:
-      - gtk3
-      - webkit2gtk-4.1
+      - gtk4
+      - webkitgtk-6.0
 
 # scripts section to ensure desktop database is updated after install
 scripts:

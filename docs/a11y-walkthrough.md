@@ -1,6 +1,6 @@
 # Accessibility Walkthrough
 
-Last updated: 2026-06-11 (YANA-41)
+Last updated: 2026-12-20
 
 ## Keyboard Navigation
 
@@ -8,22 +8,23 @@ Last updated: 2026-06-11 (YANA-41)
 
 | Landmark | Role | How to reach |
 |---|---|---|
-| Sidebar navigation | `<nav>` with `aria-label="Sidebar navigation"` | Rotor / landmark navigation |
+| Main navigation | `<aside role="navigation" aria-label="Main navigation">` containing `<nav aria-label="Destinations">` (`shared/ui/Sidebar.tsx`) | Rotor / landmark navigation |
 | Main content | `<div role="main">` | Rotor / landmark navigation |
 | Page header | `role="region" aria-label="Page header"` | Rotor / landmark navigation |
-| Keyboard shortcuts bar | `<div aria-label="Keyboard shortcut hints">` | Rotor / landmark navigation |
+| Keyboard shortcuts bar | `role="region" aria-label="Keyboard shortcut hints"` | Rotor / landmark navigation |
 
 ### Tab order
 
-1. **Skip-to-content link** — first tab stop (visible on focus via `sr-only focus:not-sr-only`)
-2. **Sidebar items** — each item is a `<li>` inside a `<ul>`, receives `aria-current="page"` when active
-3. **Table rows (DocumentList, SearchResults)** — rows are `role="row"` with `tabIndex={0}`, cells are `role="gridcell"` with `tabIndex={-1}`
-4. **Buttons** — `aria-disabled` set when disabled (screen reader announces as disabled)
-5. **Form inputs (Input, Select, Checkbox)** — `aria-invalid` set when in error state
+1. **Skip-to-content button** — first child of `layout-root`, so it is the first tab stop (visible on focus via `sr-only focus:not-sr-only`). Activating it focuses `#main-content` (`tabIndex={-1}`)
+2. **Sidebar items** — rail items and panel rows are `<button>` elements with `aria-current="page"` (rail) or `aria-current="true"` (panel row) when active. When the sidebar is hidden (Ctrl+B or narrow viewport) its wrapper is `inert`, so it leaves the tab order and the accessibility tree
+3. **DocumentList rows** — `role="list"` / `role="listitem"` with roving `tabIndex` (highlighted row `0`, others `-1`) and `aria-selected`
+4. **Projects table (`shared/ui/Table.tsx`)** — the only `role="grid"`: rows are `role="row"` with roving `tabIndex`, cells are `role="gridcell"` with `tabIndex={-1}`
+5. **Buttons** — `aria-disabled` set when disabled (screen reader announces as disabled)
+6. **Form inputs (Input, Select, Checkbox)** — `aria-invalid` set when in error state
 
 ### Focus indicators
 
-- Global `:focus-visible` rule: 2px solid accent color, 2px offset (`tailwind.css:264-282`)
+- Global `:focus-visible` rule: 2px solid accent color, 2px offset (the global `:focus-visible` rules in `styles/tailwind.css`)
 - Mode-aware: `documents` uses blue accent, `journal` uses purple accent, `neutral` uses blue
 - `data-reduced-effects` mode collapses all backdrop-blur, animations, and shadows
 
@@ -31,7 +32,7 @@ Last updated: 2026-06-11 (YANA-41)
 
 ### OS-level `prefers-reduced-motion: reduce`
 
-The global CSS guard at `tailwind.css:429-440` collapses all `animation-duration` and `transition-duration` to 0.01ms, effectively disabling animations for users who prefer reduced motion. This covers:
+The global `@media (prefers-reduced-motion: reduce)` guard (the G3 · T9 block at the end of `styles/tailwind.css`) collapses all `animation-duration` and `transition-duration` to 0.01ms, effectively disabling animations for users who prefer reduced motion. This covers:
 
 - Sidebar open/close slide transition
 - Content fade-in on project switch
@@ -41,7 +42,7 @@ The global CSS guard at `tailwind.css:429-440` collapses all `animation-duration
 
 ### App-level reduced effects (`data-reduced-effects`)
 
-A heavier toggle set via `tailwind.css:284-310`:
+A heavier toggle set via the `[data-reduced-effects="true"]` rules in `styles/tailwind.css`:
 
 - Removes all `backdrop-filter: blur` (improves performance on low-end hardware / Linux compositing)
 - Replaces glass backgrounds with solid surface colors
@@ -67,7 +68,7 @@ A heavier toggle set via `tailwind.css:284-310`:
 | Button | `aria-disabled` (when disabled) |
 | Input | `aria-invalid` (when error) |
 | Sidebar items | `aria-current="page"` (active item) |
-| Table rows | `aria-selected` (selected row) |
+| DocumentList rows | `aria-selected` (selected row) |
 | Dialog (Modal) | Radix-managed `aria-modal`, `aria-labelledby` |
 | Dialog close button | `aria-label="Close dialog (Escape)"` |
 | Command palette | `DialogTitle`+`DialogDescription` with `sr-only` |
@@ -77,9 +78,10 @@ A heavier toggle set via `tailwind.css:284-310`:
 | Select | Radix-managed ARIA |
 | Window controls | `aria-label="Minimize/Maximize/Close window"` |
 | Help modal sections | `aria-expanded`, `aria-controls`, `aria-label` with state |
-| Search results | `aria-live="polite"` |
 
 ### Known gaps
+
+- **Search results** — no `aria-live` region; result count changes are not announced
 
 - **BlockNote editor** — no explicit `role="textbox"` or `aria-label` detected (upstream editor concern)
 - **Color contrast** — uses GitHub-dark/light palette; automated axe checks skip color-contrast (jsdom limitation). Verify in browser with axe DevTools or manually.

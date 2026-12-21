@@ -163,31 +163,6 @@ tasks:
         {{end}}
 
   # ============================================================================
-  # Build Tag Generation
-  # ============================================================================
-
-  build-tags:linux:
-    summary: Get build tags for Linux
-    internal: true
-    silent: true
-    cmds:
-      - '{{if eq OS "windows"}}powershell -NoProfile -Command "Write-Output ''-tags webkit2_41''"{{else}}echo "-tags webkit2_41"{{end}}'
-
-  build-tags:windows:
-    summary: Get build tags for Windows
-    internal: true
-    silent: true
-    cmds:
-      - '{{if eq OS "windows"}}powershell -NoProfile -Command "Write-Output ''''"{{else}}echo ""{{end}}'
-
-  build-tags:macos:
-    summary: Get build tags for macOS
-    internal: true
-    silent: true
-    cmds:
-      - '{{if eq OS "windows"}}powershell -NoProfile -Command "Write-Output ''''"{{else}}echo ""{{end}}'
-
-  # ============================================================================
   # Platform-specific Artifact Names
   # ============================================================================
 

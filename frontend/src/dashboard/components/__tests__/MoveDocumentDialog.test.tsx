@@ -1,18 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { useDialogStore } from "../../../shared/stores/dialog.store";
 import type { Project } from "../../../shared/types/Project";
 import { MoveDocumentDialog } from "../MoveDocumentDialog";
-
-const mockOpenDialog = vi.fn();
-const mockCloseDialog = vi.fn();
-
-vi.mock("../../../shared/stores/dialog.store", () => ({
-	useDialog: () => ({
-		isDialogOpen: false,
-		openDialog: mockOpenDialog,
-		closeDialog: mockCloseDialog,
-	}),
-}));
 
 const mockProjects: Project[] = [
 	{
@@ -180,13 +170,16 @@ describe("MoveDocumentDialog", () => {
 		});
 	});
 
-	it("calls openDialog/closeDialog for hotkey suppression", () => {
-		const { rerender } = render(<MoveDocumentDialog {...defaultProps} />);
-
-		expect(mockOpenDialog).toHaveBeenCalled();
+	it("holds the dialog count while open for hotkey suppression", () => {
+		useDialogStore.getState().reset();
+		const { rerender, unmount } = render(<MoveDocumentDialog {...defaultProps} />);
+		expect(useDialogStore.getState().openCount).toBe(1);
 
 		rerender(<MoveDocumentDialog {...defaultProps} isOpen={false} />);
+		expect(useDialogStore.getState().openCount).toBe(0);
 
-		expect(mockCloseDialog).toHaveBeenCalled();
+		rerender(<MoveDocumentDialog {...defaultProps} />);
+		unmount();
+		expect(useDialogStore.getState().openCount).toBe(0);
 	});
 });

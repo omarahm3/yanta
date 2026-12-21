@@ -35,7 +35,7 @@ func ApplyPragmas(db *sql.DB, useWAL bool) error {
 
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
-			return fmt.Errorf("%w: %v", ErrFailedToApplyPragmas, err)
+			return fmt.Errorf("%w: %w", ErrFailedToApplyPragmas, err)
 		}
 	}
 

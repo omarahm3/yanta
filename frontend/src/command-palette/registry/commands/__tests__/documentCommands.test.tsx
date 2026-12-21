@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useDocumentCommandStore } from "../../../../shared/stores/documentCommand.store";
+import { useSidebarStateStore } from "../../../../shared/stores/sidebarState.store";
 import type { CommandRegistry, CommandRegistryContext } from "../../types";
 import { registerDocumentCommands } from "../documentCommands";
 
@@ -241,6 +242,35 @@ describe("registerDocumentCommands", () => {
 			// controller's hasRestored state and leave the archived banner stuck.
 			expect(Restore).not.toHaveBeenCalled();
 			expect(ctx.handleClose).toHaveBeenCalled();
+		});
+	});
+
+	describe("toggle-pin-document", () => {
+		it("pins the open document, then unpins it on the next run", () => {
+			useSidebarStateStore.setState({ pinnedDocuments: [] });
+			const registry = createMockRegistry();
+			const ctx = createMockCtx({
+				currentPage: "document",
+				getSelectedDocument: () => ({
+					path: "projects/@work/a.json",
+					kind: "document",
+					title: "A",
+					projectAlias: "@work",
+				}),
+			});
+
+			registerDocumentCommands(registry, ctx);
+			const toggle = getCommands(registry).find((cmd) => cmd.id === "toggle-pin-document");
+			if (!toggle) throw new Error("toggle-pin-document not registered");
+
+			toggle.action();
+			expect(useSidebarStateStore.getState().pinnedDocuments).toEqual([
+				{ path: "projects/@work/a.json", title: "A", projectAlias: "@work" },
+			]);
+
+			toggle.action();
+			expect(useSidebarStateStore.getState().pinnedDocuments).toEqual([]);
+			expect(ctx.handleClose).toHaveBeenCalledTimes(2);
 		});
 	});
 });

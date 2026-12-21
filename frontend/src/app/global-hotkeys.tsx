@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { todayLocalString } from "@/shared/utils/date";
+import { ShowQuickCapture } from "../../bindings/yanta/internal/window/service";
 import { GlobalCommandPalette, useCommandPaletteStore } from "../command-palette";
 import { GlobalSearch, useGlobalSearchStore } from "../global-search";
 import { useHelp } from "../help";
@@ -8,7 +9,8 @@ import { useHotkey } from "../hotkeys";
 import { useProjectContext } from "../project";
 import { ProjectSwitcher, useProjectSwitcherStore } from "../project-switcher";
 import { useNotification } from "../shared/hooks";
-import { useSyncStore } from "../shared/stores/sync.store";
+import { useDialogStore } from "../shared/stores/dialog.store";
+import { reportSyncResult, useSyncStore } from "../shared/stores/sync.store";
 import { SyncToast } from "../shared/ui";
 import { useAppGlobalEffects } from "./hooks";
 import { useLeaderKeys } from "./hooks/useLeaderKeys";
@@ -56,7 +58,7 @@ const GlobalCommandHotkey = () => {
 	});
 
 	const { switchToLastProject, previousProject, projects, setCurrentProject } = useProjectContext();
-	const { info } = useNotification();
+	const notification = useNotification();
 	const openProjectSwitcher = useProjectSwitcherStore((s) => s.open);
 	const openGlobalSearch = useGlobalSearchStore((s) => s.open);
 
@@ -70,7 +72,7 @@ const GlobalCommandHotkey = () => {
 			if (previousProject) {
 				switchToLastProject();
 			} else {
-				info("No previous project to switch to");
+				notification.info("No previous project to switch to");
 			}
 		},
 		allowInInput: true,
@@ -100,7 +102,7 @@ const GlobalCommandHotkey = () => {
 		...shortcuts.quickCapture.default,
 		handler: (e) => {
 			e.preventDefault();
-			nav.onNavigate("quick-capture");
+			void ShowQuickCapture();
 		},
 		allowInInput: false,
 	});
@@ -127,12 +129,13 @@ const GlobalCommandHotkey = () => {
 		...global.gitSync,
 		handler: (e) => {
 			e.preventDefault();
-			// syncNow() re-throws after recording lastError; swallow here so a
-			// shortcut-triggered failure doesn't become an unhandled rejection.
 			void useSyncStore
 				.getState()
 				.syncNow()
-				.catch(() => {});
+				.then((result) => {
+					if (result !== undefined) reportSyncResult(result, notification);
+				})
+				.catch((err) => notification.error(String(err)));
 		},
 		allowInInput: true,
 	});
@@ -140,6 +143,7 @@ const GlobalCommandHotkey = () => {
 	// Mouse buttons 3/4 (back/forward on multi-button mice).
 	useEffect(() => {
 		const handleMouseUp = (e: MouseEvent) => {
+			if (useDialogStore.getState().openCount > 0) return;
 			if (e.button === 3) {
 				e.preventDefault();
 				nav.goBack();

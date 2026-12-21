@@ -50,6 +50,10 @@ export interface DocumentControllerResult {
 	onReloadFromDisk: () => void;
 	/** Dismiss the conflict banner and keep the current editor content. */
 	onKeepMine: () => void;
+	/** True when the conflict is the file having been deleted outside the app. */
+	isDeletedOnDisk: boolean;
+	/** Write the editor content back to the deleted file's path. */
+	onRecreate: () => void;
 }
 
 export function useDocumentController({
@@ -81,6 +85,7 @@ export function useDocumentController({
 
 	const {
 		formData,
+		formGeneration,
 		hasChanges,
 		setTitle,
 		setBlocks,
@@ -108,6 +113,7 @@ export function useDocumentController({
 	});
 
 	const [hasConflict, setHasConflict] = useState(false);
+	const [isDeletedOnDisk, setIsDeletedOnDisk] = useState(false);
 
 	const { handleEditorReady } = useDocumentEditor();
 	const { addRecentDocument } = useRecentDocuments();
@@ -115,20 +121,12 @@ export function useDocumentController({
 	// pane and cleared on unmount. Held in a ref because it is consumed imperatively
 	// (command-palette export, Escape routing), not on render.
 	const canvasHandleRef = useRef<CanvasHandle | null>(null);
-	const { handleExportToMarkdown, handleExportToPDF, handleExportCanvasImage } = useDocumentExports({
-		documentPath,
-		documentTitle: formData.title,
-		canvasHandleRef,
-	});
 
 	const editorRef = useRef<EditorHandle | null>(null);
 	const lastAddedPathRef = useRef<string | null>(null);
 	const [hasRestored, setHasRestored] = useState(false);
 	const [isRestoring, setIsRestoring] = useState(false);
 	const [isEditorReady, setIsEditorReady] = useState(false);
-	// Bumped on reload-from-disk to force a CanvasEditor remount (see
-	// handleReloadFromDisk); Excalidraw only ingests its scene at mount.
-	const [reloadNonce, setReloadNonce] = useState(0);
 	// Canvas docs render CanvasEditor, not RichEditor, so they never hit the
 	// onEditorReady path that flips isEditorReady. Drive it from the canvas handle
 	// instead: without this, isInitialized stays false for canvases, autosave
@@ -221,6 +219,7 @@ export function useDocumentController({
 		setIsRestoring(false);
 		setIsEditorReady(false);
 		setHasConflict(false);
+		setIsDeletedOnDisk(false);
 		lastAddedPathRef.current = null;
 	}, [documentPath]);
 
@@ -243,21 +242,22 @@ export function useDocumentController({
 
 	// Track recently opened documents (guard prevents duplicate calls when deps change)
 	useEffect(() => {
-		if (!data || !documentPath || isLoading || loadError || !currentProject) return;
+		if (!data || !documentPath || isLoading || loadError) return;
 		if (lastAddedPathRef.current === documentPath) return;
 		lastAddedPathRef.current = documentPath;
 		addRecentDocument({
 			path: documentPath,
 			title: data.title || "Untitled",
-			projectAlias: currentProject.alias,
+			projectAlias: data.projectAlias,
 		});
-	}, [data, documentPath, isLoading, loadError, currentProject, addRecentDocument]);
+	}, [data, documentPath, isLoading, loadError, addRecentDocument]);
 
 	const { autoSave } = useDocumentPersistence({
 		formData,
 		hasChanges: isArchived || Boolean(loadError) || hasConflict ? false : hasChanges,
 		currentProject,
 		documentPath,
+		documentProjectAlias: data?.projectAlias,
 		isEditMode,
 		isLoading: isLoading || Boolean(loadError),
 		shouldAutoSave: !isArchived && shouldAutoSave,
@@ -275,12 +275,28 @@ export function useDocumentController({
 
 	const autoSaveRef = useRef(autoSave);
 	const isArchivedRef = useRef(isArchived);
-	const currentProjectRef = useRef(currentProject);
+	const isLoadingRef = useRef(isLoading);
+	const loadErrorRef = useRef(loadError);
+	const isEditorReadyRef = useRef(isEditorReady);
 
 	useEffect(() => {
 		autoSaveRef.current = autoSave;
 		isArchivedRef.current = isArchived;
-		currentProjectRef.current = currentProject;
+		isLoadingRef.current = isLoading;
+		loadErrorRef.current = loadError;
+		isEditorReadyRef.current = isEditorReady;
+	});
+
+	const flushUnsaved = useCallback(
+		() =>
+			autoSaveRef.current.hasUnsavedChanges ? autoSaveRef.current.saveNow(true) : Promise.resolve(),
+		[],
+	);
+	const { handleExportToMarkdown, handleExportToPDF, handleExportCanvasImage } = useDocumentExports({
+		documentPath,
+		documentTitle: formData.title,
+		canvasHandleRef,
+		flushUnsaved,
 	});
 
 	const saveNowForHotkey = useCallback(async () => {
@@ -288,15 +304,21 @@ export function useDocumentController({
 			error("Document could not be loaded.");
 			return;
 		}
+		if (isLoading || !isEditorReady) {
+			error("Document is still loading.");
+			return;
+		}
 		return autoSaveRef.current.saveNow();
-	}, [error, loadError]);
+	}, [error, loadError, isLoading, isEditorReady]);
 
 	useEffect(() => {
 		return () => {
 			if (
 				autoSaveRef.current.hasUnsavedChanges &&
 				!isArchivedRef.current &&
-				currentProjectRef.current
+				!isLoadingRef.current &&
+				!loadErrorRef.current &&
+				isEditorReadyRef.current
 			) {
 				autoSaveRef.current.saveNow().catch((err) => {
 					BackendLogger.error("[Document] Failed to save on unmount:", err);
@@ -316,6 +338,8 @@ export function useDocumentController({
 		editorRef,
 		onNavigateBack: handleCancel,
 		isActivePane,
+		isFindOpen,
+		onCloseFind: closeFind,
 	});
 
 	const isCanvas = formData.kind === "canvas";
@@ -471,6 +495,7 @@ export function useDocumentController({
 			if (!documentPath) return;
 
 			try {
+				await refreshHash();
 				const currentTags = await GetDocumentTags(documentPath);
 				setTags(currentTags);
 			} catch (err) {
@@ -486,9 +511,10 @@ export function useDocumentController({
 		});
 
 		const unsubscribeExternalChange = Events.On("yanta/entry/external-change", (ev) => {
-			const data = ev.data as { path?: string };
+			const data = ev.data as { path?: string; deleted?: boolean };
 			if (data?.path === documentPath) {
 				setHasConflict(true);
+				setIsDeletedOnDisk(data.deleted === true);
 			}
 		});
 
@@ -496,7 +522,7 @@ export function useDocumentController({
 			if (unsubscribeTags) unsubscribeTags();
 			if (unsubscribeExternalChange) unsubscribeExternalChange();
 		};
-	}, [documentPath, setTags]);
+	}, [documentPath, setTags, refreshHash]);
 
 	const handleReloadFromDisk = useCallback(async () => {
 		if (!documentPath) return;
@@ -510,11 +536,6 @@ export function useDocumentController({
 				scene: doc.scene,
 				assets: doc.assets,
 			});
-			// Excalidraw only reads initialData at mount, so updating formData.scene
-			// alone leaves the live canvas showing the stale pre-reload scene (which
-			// the next edit would then flush back over disk). Bump a nonce that keys
-			// the CanvasEditor so a reload remounts it with the disk scene.
-			setReloadNonce((n) => n + 1);
 			await refreshHash();
 			setHasConflict(false);
 		} catch (err) {
@@ -527,6 +548,32 @@ export function useDocumentController({
 		setHasConflict(false);
 	}, [refreshHash]);
 
+	const documentProjectAlias = data?.projectAlias;
+	const handleRecreate = useCallback(async () => {
+		try {
+			if (!documentPath || !documentProjectAlias) {
+				throw new Error("Cannot recreate a document without a path and project");
+			}
+			await DocumentServiceWrapper.save({
+				path: documentPath,
+				recreate: true,
+				projectAlias: documentProjectAlias,
+				title: formData.title,
+				blocks: formData.blocks,
+				tags: formData.tags,
+				kind: formData.kind,
+				scene: formData.scene,
+				assets: formData.assets,
+			});
+			await refreshHash();
+			setIsDeletedOnDisk(false);
+			setHasConflict(false);
+		} catch (err) {
+			BackendLogger.error("Failed to recreate deleted document:", err);
+			error("Failed to recreate document");
+		}
+	}, [documentPath, documentProjectAlias, formData, refreshHash, error]);
+
 	const sidebarSections = useSidebarSections({
 		currentPage: "document",
 		onNavigate,
@@ -537,9 +584,10 @@ export function useDocumentController({
 		sidebarSections,
 		currentProject,
 		documentPath,
+		documentProjectAlias: isEditMode ? data?.projectAlias : currentProject?.alias,
 		documentTitle: formData.title,
 		formData,
-		reloadNonce,
+		formGeneration,
 		isEditMode,
 		isLoading,
 		isArchived,
@@ -564,6 +612,8 @@ export function useDocumentController({
 		hasConflict,
 		onReloadFromDisk: handleReloadFromDisk,
 		onKeepMine: handleKeepMine,
+		isDeletedOnDisk,
+		onRecreate: handleRecreate,
 		findBarRef,
 		isOutlineOpen,
 		onCloseOutline: () => setOutlineOpen(false),
@@ -582,5 +632,7 @@ export function useDocumentController({
 		hasConflict,
 		onReloadFromDisk: handleReloadFromDisk,
 		onKeepMine: handleKeepMine,
+		isDeletedOnDisk,
+		onRecreate: handleRecreate,
 	};
 }

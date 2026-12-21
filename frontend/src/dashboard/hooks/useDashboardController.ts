@@ -11,6 +11,7 @@ import { useCommandLineEnabled } from "../../shared/hooks/useCommandLineEnabled"
 import { DocumentServiceWrapper } from "../../shared/services/DocumentService";
 import { useDialogStore } from "../../shared/stores/dialog.store";
 import { useProjectStore } from "../../shared/stores/project.store";
+import { useSidebarStateStore } from "../../shared/stores/sidebarState.store";
 import type { NavigationState, PageName } from "../../shared/types";
 import type { Document } from "../../shared/types/Document";
 import type { HotkeyConfig } from "../../shared/types/hotkeys";
@@ -162,6 +163,7 @@ export function useDashboardController({
 	const documentsByPathRef = useRef(new Map<string, Document>());
 	const highlightedIndexRef = useRef(highlightedIndex);
 	const showArchivedRef = useRef(showArchived);
+	const creatingDocumentRef = useRef(false);
 
 	const {
 		selectedDocuments,
@@ -225,6 +227,8 @@ export function useDashboardController({
 			error("No project selected");
 			return;
 		}
+		if (creatingDocumentRef.current) return;
+		creatingDocumentRef.current = true;
 		try {
 			const newPath = await DocumentServiceWrapper.save({
 				projectAlias: currentProjectRef.current.alias,
@@ -242,6 +246,8 @@ export function useDashboardController({
 			onNavigate?.("document", { documentPath: newPath, newDocument: true });
 		} catch (err) {
 			error(`Failed to create document: ${err}`);
+		} finally {
+			creatingDocumentRef.current = false;
 		}
 	}, [onNavigate, error]);
 
@@ -512,21 +518,14 @@ export function useDashboardController({
 
 	useEffect(() => {
 		const handleEsc = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				if (confirmDialog.isOpen) {
-					setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-				} else if (
-					(selectedDocumentsRef.current?.size ?? 0) > 0 &&
-					useDialogStore.getState().openCount === 0
-				) {
-					// Modals handle their own Escape; never clear the selection behind them.
-					clearSelection();
-				}
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if ((selectedDocumentsRef.current?.size ?? 0) > 0 && useDialogStore.getState().openCount === 0) {
+				clearSelection();
 			}
 		};
 		window.addEventListener("keydown", handleEsc);
 		return () => window.removeEventListener("keydown", handleEsc);
-	}, [confirmDialog.isOpen, clearSelection]);
+	}, [clearSelection]);
 
 	const { handleCommandSubmit } = useDashboardCommandHandler({
 		documents,
@@ -576,6 +575,20 @@ export function useDashboardController({
 		},
 	});
 
+	const handleTogglePinHighlighted = useCallback(() => {
+		const doc = documentsRef.current[highlightedIndexRef.current];
+		if (!doc) {
+			error("No document highlighted");
+			return;
+		}
+		const sidebar = useSidebarStateStore.getState();
+		if (sidebar.isPinned(doc.path)) {
+			sidebar.unpinDocument(doc.path);
+		} else {
+			sidebar.pinDocument({ path: doc.path, title: doc.title, projectAlias: doc.projectAlias });
+		}
+	}, [error]);
+
 	const hotkeys: HotkeyConfig[] = useDashboardHotkeysConfig({
 		handleNewDocument,
 		handleToggleArchived,
@@ -590,6 +603,7 @@ export function useDashboardController({
 		handleRestoreSelectedDocuments,
 		handleExportSelectedMarkdown,
 		handleExportSelectedPDF,
+		handleTogglePinHighlighted,
 	});
 
 	return {

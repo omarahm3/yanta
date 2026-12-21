@@ -3,8 +3,11 @@ package search
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
+
+var ErrFTSDocNotFound = errors.New("document not found in fts_doc")
 
 type Queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
@@ -34,9 +37,18 @@ func (s *Store) InsertDocumentTx(ctx context.Context, q Queryer, path, title, he
 		VALUES (?, ?, ?, ?, ?)
 	`
 
-	_, err := q.ExecContext(ctx, query, title, headings, body, code, path)
+	res, err := q.ExecContext(ctx, query, title, headings, body, code, path)
 	if err != nil {
 		return fmt.Errorf("inserting document into fts_doc: %w", err)
+	}
+
+	rid, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("reading fts_doc rowid: %w", err)
+	}
+
+	if _, err := q.ExecContext(ctx, `INSERT INTO fts_doc_rowid (path, rid) VALUES (?, ?)`, path, rid); err != nil {
+		return fmt.Errorf("mapping fts_doc rowid for %s: %w", path, err)
 	}
 
 	return nil
@@ -51,20 +63,17 @@ func (s *Store) DeleteDocumentTx(ctx context.Context, q Queryer, path string) er
 		return fmt.Errorf("path cannot be empty")
 	}
 
-	query := `DELETE FROM fts_doc WHERE path = ?`
-
-	result, err := q.ExecContext(ctx, query, path)
+	var rid int64
+	err := q.QueryRowContext(ctx, `DELETE FROM fts_doc_rowid WHERE path = ? RETURNING rid`, path).Scan(&rid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %s", ErrFTSDocNotFound, path)
+	}
 	if err != nil {
+		return fmt.Errorf("deleting fts_doc rowid mapping: %w", err)
+	}
+
+	if _, err := q.ExecContext(ctx, `DELETE FROM fts_doc WHERE rowid = ?`, rid); err != nil {
 		return fmt.Errorf("deleting document from fts_doc: %w", err)
-	}
-
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("checking rows affected: %w", err)
-	}
-
-	if rows == 0 {
-		return fmt.Errorf("document not found in fts_doc: %s", path)
 	}
 
 	return nil
@@ -75,7 +84,9 @@ func (s *Store) UpdateDocument(ctx context.Context, path, title, headings, body,
 }
 
 func (s *Store) UpdateDocumentTx(ctx context.Context, q Queryer, path, title, headings, body, code string) error {
-	_ = s.DeleteDocumentTx(ctx, q, path)
+	if err := s.DeleteDocumentTx(ctx, q, path); err != nil && !errors.Is(err, ErrFTSDocNotFound) {
+		return err
+	}
 	return s.InsertDocumentTx(ctx, q, path, title, headings, body, code)
 }
 
@@ -122,11 +133,12 @@ func (s *Store) DeleteAll(ctx context.Context) error {
 }
 
 func (s *Store) DeleteAllTx(ctx context.Context, q Queryer) error {
-	query := `DELETE FROM fts_doc`
-
-	_, err := q.ExecContext(ctx, query)
-	if err != nil {
+	if _, err := q.ExecContext(ctx, `DELETE FROM fts_doc`); err != nil {
 		return fmt.Errorf("deleting all documents from fts_doc: %w", err)
+	}
+
+	if _, err := q.ExecContext(ctx, `DELETE FROM fts_doc_rowid`); err != nil {
+		return fmt.Errorf("deleting all fts_doc rowid mappings: %w", err)
 	}
 
 	return nil

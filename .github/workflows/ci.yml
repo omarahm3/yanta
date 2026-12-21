@@ -9,11 +9,19 @@ on:
     branches:
     - master
     - develop
+  workflow_call: {}
 
 jobs:
   test-backend:
-    name: Test Backend
-    runs-on: ubuntu-24.04
+    name: Test Backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
 
     steps:
     - name: Checkout code
@@ -34,6 +42,7 @@ jobs:
         cache-dependency-path: frontend/package-lock.json
 
     - name: Install Linux dependencies
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y \
@@ -48,7 +57,7 @@ jobs:
       run: go install github.com/go-task/task/v3/cmd/task@latest
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Install frontend dependencies
       run: npm ci
@@ -98,7 +107,7 @@ jobs:
           pkg-config
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Install frontend dependencies
       run: npm ci
@@ -112,7 +121,7 @@ jobs:
       working-directory: frontend
 
     - name: Run frontend tests
-      run: npm test
+      run: npm run test:coverage
       working-directory: frontend
 
     - name: Build frontend
@@ -153,7 +162,7 @@ jobs:
           pkg-config
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Install frontend dependencies
       run: npm ci
@@ -227,7 +236,7 @@ jobs:
       run: go install github.com/go-task/task/v3/cmd/task@latest
 
     - name: Install Wails v3
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+      run: go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
     - name: Build application
       run: task build

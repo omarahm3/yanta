@@ -1,5 +1,4 @@
 import React from "react";
-import { useDialog } from "../stores/dialog.store";
 import { cn } from "../utils/cn";
 import { Button } from "./Button";
 import { Checkbox } from "./checkbox";
@@ -43,7 +42,6 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 	showCheckbox = false,
 	checkboxLabel = "I understand this action cannot be undone",
 }) => {
-	const { openDialog, closeDialog } = useDialog();
 	const [inputValue, setInputValue] = React.useState("");
 	const [isChecked, setIsChecked] = React.useState(false);
 	const cancelButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -51,14 +49,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 	const inputRef = React.useRef<HTMLInputElement>(null);
 
 	React.useEffect(() => {
-		if (isOpen) {
-			setInputValue("");
-			setIsChecked(false);
-			openDialog();
-		} else {
-			closeDialog();
-		}
-	}, [isOpen, openDialog, closeDialog]);
+		if (!isOpen) return;
+		setInputValue("");
+		setIsChecked(false);
+	}, [isOpen]);
 
 	React.useEffect(() => {
 		if (!isOpen || inputPrompt) return;
@@ -123,11 +117,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
 					{inputPrompt && expectedInput && (
 						<div className="space-y-2">
-							<Label>{inputPrompt}</Label>
+							<Label htmlFor="confirm-input">{inputPrompt}</Label>
 							<Input
+								id="confirm-input"
 								type="text"
 								value={inputValue}
 								onChange={(e) => setInputValue(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" && canConfirm) {
+										e.preventDefault();
+										handleConfirm();
+									}
+								}}
 								ref={inputRef}
 								placeholder={expectedInput}
 								autoFocus

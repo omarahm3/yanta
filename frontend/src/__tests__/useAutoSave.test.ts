@@ -148,8 +148,7 @@ describe("useAutoSave", () => {
 	});
 
 	describe("Save state tracking", () => {
-		it.skip("should track unsaved changes correctly", async () => {
-			// TODO: Fix async timing - performSave completes but hasUnsavedChanges state lags with fake timers
+		it("should track unsaved changes correctly", async () => {
 			const onSave = vi.fn(async () => {});
 			const { result, rerender } = renderHook(
 				({ value }) => useAutoSave({ value, onSave, delay: 2000, enabled: true }),
@@ -165,10 +164,10 @@ describe("useAutoSave", () => {
 			expect(result.current.hasUnsavedChanges).toBe(true);
 
 			await act(async () => {
-				vi.advanceTimersByTime(2000);
+				await vi.advanceTimersByTimeAsync(2000);
 			});
 
-			await vi.runOnlyPendingTimersAsync();
+			expect(onSave).toHaveBeenCalledTimes(1);
 			expect(result.current.hasUnsavedChanges).toBe(false);
 		});
 

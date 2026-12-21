@@ -184,7 +184,12 @@ export const McpSection = React.forwardRef<HTMLDivElement, McpSectionProps>(
 									Runs a local server on 127.0.0.1 that agents connect to. Off by default.
 								</div>
 							</div>
-							<Toggle checked={enabled} onChange={onSetEnabled} disabled={busy || !status} />
+							<Toggle
+								label="Enable MCP server"
+								checked={enabled}
+								onChange={onSetEnabled}
+								disabled={busy || !status}
+							/>
 						</div>
 
 						{/* Port */}

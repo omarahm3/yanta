@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,8 +22,7 @@ import (
 
 func TestService_ListInstalledAndState(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -64,8 +65,7 @@ capabilities = ["commands", "sidebar"]
 
 func TestService_ListInstalledReportsManifestErrors(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -83,8 +83,7 @@ func TestService_ListInstalledReportsManifestErrors(t *testing.T) {
 
 func TestService_ListInstalledReportsIncompatibleAPI(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -111,8 +110,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromDirectory(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -153,8 +151,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromDirectoryValidation(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -243,8 +240,7 @@ capabilities = []
 
 func TestService_UninstallRemovesPluginFilesAndState(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -296,8 +292,7 @@ capabilities = ["commands"]
 
 func TestService_UninstallUnknownPlugin(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -310,8 +305,7 @@ func TestService_UninstallUnknownPlugin(t *testing.T) {
 
 func TestService_SetPluginEnabledUnknownPlugin(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -324,8 +318,7 @@ func TestService_SetPluginEnabledUnknownPlugin(t *testing.T) {
 
 func TestService_CommunityPluginsMode(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -338,8 +331,7 @@ func TestService_CommunityPluginsMode(t *testing.T) {
 
 func TestService_ListInstalledDisablesPluginWithMissingBuildMetadata(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -366,8 +358,7 @@ capabilities = ["commands"]
 
 func TestService_ReadPluginEntrypointFromSignedPackage(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -398,6 +389,7 @@ capabilities = ["commands"]
 	_, err = svc.InstallFromPackage(packagePath)
 	require.NoError(t, err)
 	require.NoError(t, svc.SetCommunityPluginsEnabled(true))
+	require.NoError(t, svc.SetPluginEnabled("readable.plugin", true))
 
 	entry, err := svc.ReadPluginEntrypoint("readable.plugin")
 	require.NoError(t, err)
@@ -406,8 +398,7 @@ capabilities = ["commands"]
 
 func TestService_ReadPluginEntrypointFromLocalPlugin(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -427,6 +418,8 @@ capabilities = ["commands"]
 	svc := NewService()
 	_, err := svc.InstallFromDirectory(sourceDir)
 	require.NoError(t, err)
+	require.NoError(t, svc.SetCommunityPluginsEnabled(true))
+	require.NoError(t, svc.SetPluginEnabled("local.read", true))
 
 	entry, err := svc.ReadPluginEntrypoint("local.read")
 	require.NoError(t, err)
@@ -435,8 +428,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromPackageSigned(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -482,8 +474,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromPackageRejectsUntrustedSigner(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -513,8 +504,7 @@ capabilities = ["commands"]
 
 func TestService_InstallFromPackageRejectsTamperedPackage(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -549,6 +539,7 @@ type signedPackageOptions struct {
 	KeyID           string
 	PublisherID     string
 	MutateAfterSign bool
+	ExtraFiles      map[string]string
 }
 
 func createSignedPluginPackage(t *testing.T, root string, opts signedPackageOptions) string {
@@ -560,7 +551,7 @@ func createSignedPluginPackage(t *testing.T, root string, opts signedPackageOpti
 	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.js"), []byte("export default {}"), 0o644))
 	writePluginBuildMetadata(t, sourceDir, nil)
 
-	digest, err := computePluginDigest(sourceDir)
+	digest, err := ComputePluginDigest(sourceDir)
 	require.NoError(t, err)
 	digestBytes, err := hex.DecodeString(digest)
 	require.NoError(t, err)
@@ -575,6 +566,11 @@ func createSignedPluginPackage(t *testing.T, root string, opts signedPackageOpti
 	encodedSignature, err := json.MarshalIndent(signaturePayload, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, packageSignatureFile), encodedSignature, 0o644))
+	for rel, content := range opts.ExtraFiles {
+		path := filepath.Join(sourceDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
 
 	if opts.MutateAfterSign {
 		require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.js"), []byte("export const tampered = true"), 0o644))
@@ -663,12 +659,10 @@ func writePluginBuildMetadata(t *testing.T, pluginDir string, bundledPackages []
 
 func TestService_PluginDirectoryFollowsAppRoot(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	appRoot := filepath.Join(tempDir, "isolated-home")
-	cleanupAppRoot := testenv.SetTestAppHome(t, appRoot)
-	defer cleanupAppRoot()
+	testenv.SetTestAppHome(t, appRoot)
 
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
@@ -677,4 +671,242 @@ func TestService_PluginDirectoryFollowsAppRoot(t *testing.T) {
 	dir, err := svc.GetPluginDirectory()
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(appRoot, "plugins"), dir)
+}
+
+func TestService_UninstallRejectsTraversal(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+
+	pluginPath := createInstalledPlugin(t, tempDir, "sample.plugin", `id = "sample.plugin"
+name = "Sample Plugin"
+version = "1.0.0"
+api_version = "1"
+entry = "main.js"
+capabilities = ["commands"]
+`)
+	appRoot := filepath.Join(tempDir, ".yanta")
+	sentinel := filepath.Join(appRoot, "sentinel")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0o644))
+
+	svc := NewService()
+	for _, id := range []string{"..", "../..", "a/../..", "/abs", `..\x`} {
+		t.Run(id, func(t *testing.T) {
+			err := svc.Uninstall(id)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), PluginErrNotInstalled)
+			require.DirExists(t, appRoot)
+			require.FileExists(t, sentinel)
+			require.DirExists(t, pluginPath)
+		})
+	}
+}
+
+func TestService_InstallFromDirectoryRejectsTraversalID(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+
+	svc := NewService()
+	for i, id := range []string{"../escaped", "a/../../escaped", "..", "/abs/escaped"} {
+		t.Run(id, func(t *testing.T) {
+			sourceDir := filepath.Join(tempDir, "sources", strconv.Itoa(i))
+			require.NoError(t, os.MkdirAll(sourceDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "plugin.toml"), []byte(`id = "`+id+`"
+name = "Traversal"
+version = "1.0.0"
+api_version = "1"
+entry = "main.js"
+capabilities = []
+`), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.js"), []byte("console.log('x')"), 0o644))
+			writePluginBuildMetadata(t, sourceDir, nil)
+
+			_, err := svc.InstallFromDirectory(sourceDir)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), PluginErrInvalidManifest)
+			require.NoDirExists(t, filepath.Join(tempDir, ".yanta", "escaped"))
+			require.NoDirExists(t, filepath.Join(tempDir, "escaped"))
+			require.NoDirExists(t, filepath.Join(tempDir, ".yanta", "plugins", "abs"))
+		})
+	}
+}
+
+func TestService_ListInstalledFlagsInvalidPluginID(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+
+	createInstalledPlugin(t, tempDir, "dropped", `id = "../outside"
+name = "Dropped"
+version = "1.0.0"
+api_version = "1"
+entry = "main.js"
+capabilities = []
+`)
+
+	list, err := NewService().ListInstalled()
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, PluginStatusInvalidManifest, list[0].Status)
+	require.Equal(t, "INVALID_PLUGIN_ID", list[0].Issues[0].Code)
+}
+
+func TestService_InstallFromDirectoryRejectsInstallMetadata(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+
+	sourceDir := filepath.Join(tempDir, "source.plugin")
+	require.NoError(t, os.MkdirAll(sourceDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "plugin.toml"), []byte(`id = "install.sample"
+name = "Install Sample"
+version = "1.0.0"
+api_version = "1"
+entry = "main.js"
+capabilities = ["commands"]
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.js"), []byte("console.log('ok')"), 0o644))
+	writePluginBuildMetadata(t, sourceDir, nil)
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, installMetadataFile), []byte(`{"verificationStatus":"verified","isolation":"signed_package","publisherId":"acme.official","canExecute":true}`), 0o644))
+
+	svc := NewService()
+	_, err := svc.InstallFromDirectory(sourceDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), PluginErrBadSource)
+
+	list, err := svc.ListInstalled()
+	require.NoError(t, err)
+	require.Empty(t, list)
+	require.NoDirExists(t, filepath.Join(tempDir, ".yanta", "plugins", "install.sample"))
+}
+
+func TestService_TrustedKeysStoredUnderAppRoot(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+	gitData := filepath.Join(tempDir, "git-data")
+	require.NoError(t, config.SetDataDirectory(gitData))
+
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	svc := NewService()
+	require.NoError(t, svc.AddTrustedPublisherKey("app-key", "publisher.acme", base64.StdEncoding.EncodeToString(publicKey)))
+
+	keysPath := filepath.Join(tempDir, ".yanta", "plugins", "trusted_keys.json")
+	info, err := os.Stat(keysPath)
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+	plantedPath := filepath.Join(gitData, "plugins", "trusted_keys.json")
+	require.NoFileExists(t, plantedPath)
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(plantedPath), 0o755))
+	require.NoError(t, os.WriteFile(plantedPath, []byte(`{"evil":{"keyId":"evil","publisherId":"acme.official","algorithm":"ed25519","publicKey":"`+base64.StdEncoding.EncodeToString(publicKey)+`"}}`), 0o644))
+
+	keys, err := svc.ListTrustedPublisherKeys()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, "app-key", keys[0].KeyID)
+}
+
+func TestService_ReadPluginEntrypointRefusesDisabled(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+
+	sourceDir := filepath.Join(tempDir, "source.plugin")
+	require.NoError(t, os.MkdirAll(sourceDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "plugin.toml"), []byte(`id = "local.read"
+name = "Local Read"
+version = "1.0.0"
+api_version = "1"
+entry = "main.js"
+capabilities = ["commands"]
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.js"), []byte("console.log('local')"), 0o644))
+	writePluginBuildMetadata(t, sourceDir, nil)
+
+	svc := NewService()
+	_, err := svc.InstallFromDirectory(sourceDir)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.SetCommunityPluginsEnabled(true))
+	_, err = svc.ReadPluginEntrypoint("local.read")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), PluginErrDisabled)
+
+	require.NoError(t, svc.SetPluginEnabled("local.read", true))
+	require.NoError(t, svc.SetCommunityPluginsEnabled(false))
+	_, err = svc.ReadPluginEntrypoint("local.read")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), PluginErrDisabled)
+}
+
+func TestService_InstallFromPackageRejectsExcludedDirectories(t *testing.T) {
+	tempDir := t.TempDir()
+	testenv.SetTestHome(t, tempDir)
+
+	config.ResetForTesting()
+	require.NoError(t, config.Init())
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	svc := NewService()
+	require.NoError(t, svc.AddTrustedPublisherKey("publisher-key-excluded", "publisher.acme", base64.StdEncoding.EncodeToString(publicKey)))
+	packagePath := createSignedPluginPackage(t, tempDir, signedPackageOptions{
+		ManifestTOML: `id = "excluded.plugin"
+name = "Excluded Plugin"
+version = "1.0.0"
+api_version = "1"
+entry = "main.js"
+capabilities = ["commands"]
+`,
+		PrivateKey:  privateKey,
+		KeyID:       "publisher-key-excluded",
+		PublisherID: "publisher.acme",
+		ExtraFiles: map[string]string{
+			".keys/private.key": "secret",
+			"node_modules/a.js": "x",
+		},
+	})
+
+	_, err = svc.InstallFromPackage(packagePath)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), PluginErrBadSource)
+	require.Contains(t, err.Error(), "excluded directory")
+
+	pluginRoot, err := svc.GetPluginDirectory()
+	require.NoError(t, err)
+	require.NoDirExists(t, filepath.Join(pluginRoot, "excluded.plugin"))
+}
+
+func TestComputePluginDigest_FileBoundariesAreUnambiguous(t *testing.T) {
+	split := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(split, "a"), []byte("X"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(split, "b"), []byte("Y"), 0o644))
+
+	merged := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(merged, "a"), []byte("X\x00b\x00Y"), 0o644))
+
+	splitDigest, err := ComputePluginDigest(split)
+	require.NoError(t, err)
+	mergedDigest, err := ComputePluginDigest(merged)
+	require.NoError(t, err)
+	require.NotEqual(t, splitDigest, mergedDigest)
 }

@@ -56,7 +56,7 @@ describe("DocumentList mode-accent styling", () => {
 
 		const item = screen.getByRole("listitem");
 		expect(item).toHaveAttribute("data-selected", "true");
-		expect(item).toHaveAttribute("aria-selected", "true");
+		expect(item).not.toHaveAttribute("aria-selected");
 	});
 
 	it("applies selected state to selection toggle button when selected", () => {

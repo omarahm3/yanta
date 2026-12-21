@@ -10,7 +10,7 @@ vi.mock("../../../monitoring/appMonitor", () => ({
 }));
 
 import { SyncNow } from "../../../../bindings/yanta/internal/system/service";
-import { useSyncStore } from "../sync.store";
+import { reportSyncResult, useSyncStore } from "../sync.store";
 
 const mockSyncNow = vi.mocked(SyncNow);
 
@@ -60,15 +60,38 @@ describe("sync store", () => {
 		expect(state.lastError).toBeNull();
 	});
 
-	it("syncNow sets lastError on failure", async () => {
+	it("syncNow sets lastError on failure and keeps the last successful sync", async () => {
+		useSyncStore.setState({ lastSynced: { at: 1, status: SyncStatus.SyncStatusSynced } });
 		mockSyncNow.mockRejectedValue(new Error("network down"));
 
 		await expect(useSyncStore.getState().syncNow()).rejects.toThrow("network down");
 
 		const state = useSyncStore.getState();
 		expect(state.status).toBe("error");
-		expect(state.lastSynced?.status).toBe("error");
+		expect(state.lastSynced).toEqual({ at: 1, status: SyncStatus.SyncStatusSynced });
 		expect(state.lastError).toBe("Error: network down");
+	});
+
+	it.each([
+		SyncStatus.SyncStatusConflict,
+		SyncStatus.SyncStatusPushFailed,
+		SyncStatus.SyncStatusError,
+	])("syncNow keeps lastSynced and records lastError for %s", async (status) => {
+		useSyncStore.setState({ lastSynced: { at: 1, status: SyncStatus.SyncStatusSynced } });
+		mockSyncNow.mockResolvedValue({
+			status,
+			filesChanged: 0,
+			message: "x",
+			pulled: false,
+			pulledFiles: 0,
+		} as never);
+
+		await useSyncStore.getState().syncNow();
+
+		const state = useSyncStore.getState();
+		expect(state.lastSynced).toEqual({ at: 1, status: SyncStatus.SyncStatusSynced });
+		expect(state.status).toBe(status);
+		expect(state.lastError).toBe("x");
 	});
 
 	it("syncNow is a no-op when already in progress", async () => {
@@ -133,5 +156,32 @@ describe("sync store", () => {
 	it("setLastError updates lastError", () => {
 		useSyncStore.getState().setLastError("background sync failed");
 		expect(useSyncStore.getState().lastError).toBe("background sync failed");
+	});
+});
+
+describe("reportSyncResult", () => {
+	const notifier = () => ({ info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() });
+	const result = (status: SyncStatus, message = "") =>
+		({ status, filesChanged: 0, message, pulled: false, pulledFiles: 0 }) as never;
+
+	it("reports an error status as an error", () => {
+		const notify = notifier();
+		reportSyncResult(result(SyncStatus.SyncStatusError, "boom"), notify);
+		expect(notify.error).toHaveBeenCalledWith("boom");
+		expect(notify.success).not.toHaveBeenCalled();
+	});
+
+	it("reports a conflict as an error and a push failure as a warning", () => {
+		const notify = notifier();
+		reportSyncResult(result(SyncStatus.SyncStatusConflict), notify);
+		reportSyncResult(result(SyncStatus.SyncStatusPushFailed), notify);
+		expect(notify.error).toHaveBeenCalledTimes(1);
+		expect(notify.warning).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports a null result as completed", () => {
+		const notify = notifier();
+		reportSyncResult(null, notify);
+		expect(notify.info).toHaveBeenCalledWith("Sync completed");
 	});
 });

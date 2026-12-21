@@ -63,7 +63,7 @@ export function useMigrationSettings() {
 				setMigrationProgress("");
 				return;
 			}
-			await performMigration(MigrationStrategy.StrategyUseRemote);
+			await performMigration(MigrationStrategy.$zero);
 		} catch (err) {
 			const errorMessage = String(err);
 			const cleanedMessage = errorMessage.replace(/^[A-Z_]+:\s*/, "");

@@ -79,10 +79,30 @@ describe("useDocumentForm", () => {
 			result.current.setTitle("x");
 		});
 		act(() => {
-			result.current.resetChanges();
+			result.current.resetChanges(result.current.formData);
 		});
 		expect(result.current.hasChanges).toBe(false);
 		expect(result.current.formData.title).toBe("x");
+	});
+
+	it("resetChanges with a stale snapshot keeps edits made during the save dirty", () => {
+		const { result } = renderHook(() => useDocumentForm());
+		act(() => {
+			result.current.setTitle("a");
+		});
+		const saved = result.current.formData;
+		act(() => {
+			result.current.setTitle("ab");
+		});
+		act(() => {
+			result.current.resetChanges(saved);
+		});
+		expect(result.current.hasChanges).toBe(true);
+
+		act(() => {
+			result.current.resetChanges(result.current.formData);
+		});
+		expect(result.current.hasChanges).toBe(false);
 	});
 
 	it("behaves under StrictMode double invocation", () => {

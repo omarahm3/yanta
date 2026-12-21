@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DialogProvider } from "../../../app/context";
+import { useDialogStore } from "../../stores/dialog.store";
 import { ConfirmDialog } from "../ConfirmDialog";
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof ConfirmDialog>> = {}) =>
@@ -450,5 +451,39 @@ describe("ConfirmDialog", () => {
 		});
 		expect(onCancel).toHaveBeenCalledTimes(1);
 		expect(onConfirm).not.toHaveBeenCalled();
+	});
+
+	it("holds the dialog count only while open, and releases it on unmount", () => {
+		useDialogStore.getState().reset();
+		useDialogStore.getState().openDialog();
+		const props = {
+			title: "Test",
+			message: "Test message",
+			onConfirm: () => {},
+			onCancel: () => {},
+		};
+
+		const { rerender, unmount } = render(<ConfirmDialog isOpen={false} {...props} />);
+		expect(useDialogStore.getState().openCount).toBe(1);
+
+		rerender(<ConfirmDialog isOpen={true} {...props} />);
+		expect(useDialogStore.getState().openCount).toBe(2);
+
+		unmount();
+		expect(useDialogStore.getState().openCount).toBe(1);
+		useDialogStore.getState().reset();
+	});
+
+	it("typed-confirm input is labelled and Enter confirms once valid", () => {
+		const onConfirm = vi.fn();
+		renderDialog({ onConfirm, inputPrompt: "Type DELETE to confirm", expectedInput: "DELETE" });
+
+		const input = screen.getByLabelText("Type DELETE to confirm");
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(onConfirm).not.toHaveBeenCalled();
+
+		fireEvent.change(input, { target: { value: "DELETE" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(onConfirm).toHaveBeenCalledTimes(1);
 	});
 });

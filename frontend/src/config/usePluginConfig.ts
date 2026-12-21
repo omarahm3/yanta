@@ -23,15 +23,13 @@ export function usePluginConfig<T>(pluginId: string): UsePluginConfigResult<T> {
 
 	const setConfig = useCallback(
 		async (partial: Partial<T>) => {
-			const current = overrides?.plugins?.[pluginId] ?? {};
-			const updated = { ...current, ...partial } as Record<string, unknown>;
 			await saveOverrides({
 				plugins: {
-					[pluginId]: updated,
+					[pluginId]: partial as Record<string, unknown>,
 				},
 			});
 		},
-		[pluginId, overrides?.plugins, saveOverrides],
+		[pluginId, saveOverrides],
 	);
 
 	return { config, setConfig, isLoading };

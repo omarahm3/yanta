@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/project"
 	"yanta/internal/testutil"
 	"yanta/internal/vault"
@@ -27,6 +28,13 @@ func (f *failingIndexer) IndexDocument(ctx context.Context, docPath string) erro
 		return f.failWith
 	}
 	return f.mockIndexer.IndexDocument(ctx, docPath)
+}
+
+func (f *failingIndexer) IndexDocumentFile(ctx context.Context, docPath string, docFile *DocumentFile) error {
+	if f.failWith != nil {
+		return f.failWith
+	}
+	return f.mockIndexer.IndexDocumentFile(ctx, docPath, docFile)
 }
 
 func setupIndexFailureTest(t *testing.T) (*Service, *vault.Vault, *failingIndexer, func()) {
@@ -53,7 +61,7 @@ func setupIndexFailureTest(t *testing.T) (*Service, *vault.Vault, *failingIndexe
 		projects: map[string]*project.Project{p.Alias: p},
 	}
 
-	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cleanup := func() {
 		testutil.CleanupTestDB(t, database)
@@ -127,4 +135,61 @@ func TestSave_CreateIndexFailure_RemovesFile(t *testing.T) {
 	after, err := os.ReadDir(projDir)
 	require.NoError(t, err)
 	assert.Len(t, after, len(before), "unindexed new document file must be removed")
+}
+func TestSave_UpdateIndexFailure_NotesRestoredHash(t *testing.T) {
+	service, _, idx, cleanup := setupIndexFailureTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	w := &recordingWatcher{hashes: map[string]string{}}
+	service.watcher = w
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Original",
+		Blocks:       []BlockNoteBlock{paragraphBlock("b1", "original body")},
+	})
+	require.NoError(t, err)
+
+	idx.failWith = errors.New("index boom")
+	_, err = service.Save(ctx, SaveRequest{
+		Path:         path,
+		ProjectAlias: "@test",
+		Title:        "Updated",
+		Blocks:       []BlockNoteBlock{paragraphBlock("b2", "updated body")},
+	})
+	require.Error(t, err)
+
+	restoredHash, err := service.GetDocumentHash(ctx, path)
+	require.NoError(t, err)
+	assert.Equal(t, restoredHash, w.hashes[path], "watcher must be told the restored content hash")
+}
+
+func TestSave_NotedHashMatchesDiskHash(t *testing.T) {
+	service, _, _, cleanup := setupIndexFailureTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	w := &recordingWatcher{hashes: map[string]string{}}
+	service.watcher = w
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Original",
+		Tags:         []string{"Alpha", "beta"},
+		Blocks:       []BlockNoteBlock{paragraphBlock("b1", "original body")},
+	})
+	require.NoError(t, err)
+
+	_, err = service.Save(ctx, SaveRequest{
+		Path:         path,
+		ProjectAlias: "@test",
+		Title:        "Updated",
+		Blocks:       []BlockNoteBlock{paragraphBlock("b2", "updated body")},
+	})
+	require.NoError(t, err)
+
+	diskHash, err := service.GetDocumentHash(ctx, path)
+	require.NoError(t, err)
+	assert.Equal(t, diskHash, w.hashes[path])
 }

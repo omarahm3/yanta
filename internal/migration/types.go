@@ -9,7 +9,8 @@ const (
 	StrategyUseRemote MigrationStrategy = "use_remote"
 	// StrategyUseLocal copies local vault to target, overwriting target data (backs up target first).
 	StrategyUseLocal MigrationStrategy = "use_local"
-	// StrategyMergeBoth copies local files that don't exist in target, preserving target's existing files.
+	// StrategyMergeBoth copies local files missing from target, unions same-day journal entries,
+	// keeps the target's .project.json, and fails without writing if any other same-path file differs.
 	StrategyMergeBoth MigrationStrategy = "merge_both"
 )
 

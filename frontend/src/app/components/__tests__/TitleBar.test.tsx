@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TitleBarProvider } from "../../context";
 import { TitleBar } from "../TitleBar";
@@ -7,6 +7,7 @@ const mockIsLinux = vi.fn();
 const mockIsMac = vi.fn();
 const mockIsFrameless = vi.fn();
 const mockEnvironment = vi.fn();
+const mockWindowClose = vi.fn();
 
 vi.mock("@wailsio/runtime", () => {
 	const createIdentity = (x: unknown) => x;
@@ -24,6 +25,7 @@ vi.mock("@wailsio/runtime", () => {
 		Window: {
 			Minimise: vi.fn(),
 			ToggleMaximise: vi.fn(),
+			Close: () => mockWindowClose(),
 		},
 		Events: {
 			On: vi.fn(() => () => {}),
@@ -50,10 +52,6 @@ vi.mock("@wailsio/runtime", () => {
 
 vi.mock("../../../bindings/yanta/internal/window/service", () => ({
 	IsFrameless: () => mockIsFrameless(),
-}));
-
-vi.mock("../../../bindings/yanta/internal/system/service", () => ({
-	BackgroundQuit: vi.fn(() => Promise.resolve()),
 }));
 
 // Mock useToast (requires ToastProvider otherwise)
@@ -94,6 +92,14 @@ describe("TitleBar", () => {
 		expect(screen.getByTitle("Close")).toBeInTheDocument();
 	});
 
+	it("closes the window through Window.Close so WindowClosing runs", async () => {
+		renderWithProvider();
+
+		fireEvent.click(await screen.findByTitle("Close"));
+
+		expect(mockWindowClose).toHaveBeenCalledTimes(1);
+	});
+
 	it("renders a draggable chrome strip on macOS", async () => {
 		mockEnvironment.mockResolvedValue({ OS: "darwin" });
 
@@ -101,6 +107,9 @@ describe("TitleBar", () => {
 
 		await waitFor(() => expect(container.firstChild).not.toBeNull());
 		expect(screen.getByRole("banner", { name: "Application chrome" })).toBeInTheDocument();
+		expect(screen.queryByTitle("Close")).toBeNull();
+		expect(screen.queryByTitle("Minimize")).toBeNull();
+		expect(screen.queryByTitle("Maximize")).toBeNull();
 	});
 
 	it("renders nothing on natively-framed Windows (no second title bar)", async () => {

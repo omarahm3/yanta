@@ -24,11 +24,11 @@ func RunMigrations(db *sql.DB) error {
 	logger.Debugf("running migrations")
 	goose.SetBaseFS(embedMigrations)
 	if err := goose.SetDialect(dialect); err != nil {
-		return fmt.Errorf("%w: %v", ErrFailedToSetDialect, err)
+		return fmt.Errorf("%w: %w", ErrFailedToSetDialect, err)
 	}
 
 	if err := goose.Up(db, "migrations"); err != nil {
-		return fmt.Errorf("%w: %v", ErrFailedToRunMigrations, err)
+		return fmt.Errorf("%w: %w", ErrFailedToRunMigrations, err)
 	}
 
 	logger.Debugf("migrations completed")

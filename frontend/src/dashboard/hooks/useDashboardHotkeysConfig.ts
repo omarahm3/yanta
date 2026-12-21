@@ -16,6 +16,7 @@ export interface UseDashboardHotkeysConfigOptions {
 	handleRestoreSelectedDocuments: () => Promise<void>;
 	handleExportSelectedMarkdown: () => Promise<void>;
 	handleExportSelectedPDF: () => Promise<void>;
+	handleTogglePinHighlighted: () => void;
 }
 
 export function useDashboardHotkeysConfig({
@@ -32,6 +33,7 @@ export function useDashboardHotkeysConfig({
 	handleRestoreSelectedDocuments,
 	handleExportSelectedMarkdown,
 	handleExportSelectedPDF,
+	handleTogglePinHighlighted,
 }: UseDashboardHotkeysConfigOptions): HotkeyConfig[] {
 	const { shortcuts } = useMergedConfig();
 	const dashboard = shortcuts.dashboard;
@@ -167,6 +169,15 @@ export function useDashboardHotkeysConfig({
 				},
 				allowInInput: false,
 			},
+			{
+				...dashboard.togglePin,
+				handler: (event: KeyboardEvent) => {
+					event.preventDefault();
+					event.stopPropagation();
+					handleTogglePinHighlighted();
+				},
+				allowInInput: false,
+			},
 		];
 		return all.filter((h) => h.key);
 	}, [
@@ -184,5 +195,6 @@ export function useDashboardHotkeysConfig({
 		handleRestoreSelectedDocuments,
 		handleExportSelectedMarkdown,
 		handleExportSelectedPDF,
+		handleTogglePinHighlighted,
 	]);
 }

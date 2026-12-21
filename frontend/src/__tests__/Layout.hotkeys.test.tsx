@@ -58,7 +58,11 @@ vi.mock("../shared/ui", () => ({
 	HeaderBar: ({ currentPage }: { currentPage: string }) => (
 		<div data-testid="header">{currentPage}</div>
 	),
-	Sidebar: ({ title }: { title?: string }) => <div data-testid="sidebar">{title ?? "Sidebar"}</div>,
+	Sidebar: ({ title }: { title?: string }) => (
+		<div data-testid="sidebar">
+			<button type="button">{title ?? "Sidebar"}</button>
+		</div>
+	),
 	FooterHintBar: ({ hints }: { hints: { key: string; label: string }[] }) => (
 		<div data-testid="footer-hint-bar-mock">{hints.length} hints</div>
 	),
@@ -102,6 +106,7 @@ describe("Layout hotkeys", () => {
 
 		const root = screen.getByTestId("layout-root");
 		expect(root).toHaveAttribute("data-sidebar-visible", "true");
+		expect(screen.getByTestId("sidebar").parentElement).not.toHaveAttribute("inert");
 
 		// Verify Layout registered the sidebar toggle hotkey
 		const toggleHotkey = capturedHotkeys.find((h) => h.key === "ctrl+b");
@@ -111,5 +116,30 @@ describe("Layout hotkeys", () => {
 		toggleHotkey?.handler(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, code: "KeyB" }));
 
 		expect(mockToggleSidebar).toHaveBeenCalledTimes(1);
+	});
+
+	it("makes the hidden sidebar inert so it leaves the tab order", () => {
+		mockSidebarVisible = false;
+		render(
+			<Layout currentPage="dashboard">
+				<div>content</div>
+			</Layout>,
+		);
+
+		expect(screen.getByTestId("sidebar").parentElement).toHaveAttribute("inert");
+	});
+
+	it("makes the skip link the first tab stop", () => {
+		render(
+			<Layout currentPage="dashboard">
+				<button type="button">inside</button>
+			</Layout>,
+		);
+
+		const firstTabStop = screen
+			.getByTestId("layout-root")
+			.querySelector("button, a[href], [tabindex]:not([tabindex='-1'])");
+		expect(firstTabStop).toHaveAccessibleName("Skip to main content");
+		expect(document.getElementById("main-content")?.tabIndex).toBe(-1);
 	});
 });

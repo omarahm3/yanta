@@ -57,7 +57,7 @@ var (
 		{Name: "String", Pattern: `"(?:[^"\\]|\\.)*"`},
 		{Name: "OR", Pattern: `\bOR\b`},
 		{Name: "AND", Pattern: `\bAND\b`},
-		{Name: "Ident", Pattern: `[^\s:\-"]+`},
+		{Name: "Ident", Pattern: `[^\s:"\-][^\s:"]*`},
 		{Name: "Punct", Pattern: `[:\-]`},
 		{Name: "whitespace", Pattern: `\s+`},
 	})

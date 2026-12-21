@@ -50,7 +50,7 @@ Download from **[Releases](https://github.com/omarahm3/yanta/releases)**
 sudo pacman -U yanta-<version>-1-x86_64.pkg.tar.zst
 ```
 
-**Ubuntu/Debian:**
+**Ubuntu/Debian** (Ubuntu 24.04+ / Debian 13+; needs glibc 2.38, GTK 4.10 and webkitgtk-6.0):
 
 ```bash
 sudo dpkg -i yanta_<version>_amd64.deb
@@ -61,6 +61,9 @@ sudo dpkg -i yanta_<version>_amd64.deb
 ```bash
 curl -sSL https://raw.githubusercontent.com/omarahm3/yanta/master/install.sh | bash
 ```
+
+
+The script verifies each package against `SHA256SUMS`, signed with a post-quantum SLH-DSA minisign key (`SHA256SUMS.minisig2`), before installing it. Verification needs minisign 2.0 or newer; the script downloads a checksum-pinned minisign 2.0.1 when the system one is older or missing. `YANTA_VERSION` must name a signed release; releases published before signing was added cannot be installed with the script.
 
 The script installs the latest stable release. To install a specific tag — a beta, or an older version — set `YANTA_VERSION`:
 

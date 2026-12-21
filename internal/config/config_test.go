@@ -3,18 +3,19 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"yanta/internal/testenv"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestConfig_GitSync(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -87,12 +88,18 @@ func TestConfig_GitSync(t *testing.T) {
 		cfg := GetGitSyncConfig()
 		assert.Equal(t, 30, cfg.CommitInterval)
 	})
+
+	t.Run("rejects option-like branch", func(t *testing.T) {
+		err := SetGitSyncConfig(GitSyncConfig{Enabled: true, Branch: "--force"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not start with '-'")
+		assert.Equal(t, 30, GetGitSyncConfig().CommitInterval, "rejected config must not be stored")
+	})
 }
 
 func TestConfig_DataDirectory(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -130,8 +137,7 @@ func TestConfig_DataDirectory(t *testing.T) {
 
 func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	t.Run("env var overrides config file setting", func(t *testing.T) {
 		instance = nil
@@ -150,8 +156,7 @@ func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 
 		// Now set env var - it should take priority
 		envDir := filepath.Join(tempDir, "env-dir")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
-		defer cleanupEnv()
+		testenv.SetTestAppHome(t, envDir)
 
 		dataDir := GetDataDirectory()
 		assert.Equal(t, envDir, dataDir, "YANTA_HOME env var should override config file setting")
@@ -170,9 +175,7 @@ func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 		require.NoError(t, err)
 
 		// Ensure YANTA_HOME is not set
-		cleanupEnv := testenv.SetTestAppHome(t, "")
-		// Immediately restore - we want it unset
-		cleanupEnv()
+		testenv.SetTestAppHome(t, "")
 
 		dataDir := GetDataDirectory()
 		assert.Equal(t, configDir, dataDir, "Empty env var should fall back to config file setting")
@@ -197,8 +200,7 @@ func TestConfig_DataDirectory_EnvVar(t *testing.T) {
 
 func TestConfig_AppRootDirectory(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 	oldHomeDir := os.Getenv("YANTA_HOME")
 	_ = os.Unsetenv("YANTA_HOME")
 	t.Cleanup(func() {
@@ -216,8 +218,7 @@ func TestConfig_AppRootDirectory(t *testing.T) {
 
 	t.Run("app root follows YANTA_HOME when set", func(t *testing.T) {
 		envDir := filepath.Join(tempDir, "isolated-dev")
-		cleanupEnv := testenv.SetTestAppHome(t, envDir)
-		defer cleanupEnv()
+		testenv.SetTestAppHome(t, envDir)
 
 		root := GetAppRootDirectory()
 		assert.Equal(t, envDir, root)
@@ -226,8 +227,7 @@ func TestConfig_AppRootDirectory(t *testing.T) {
 
 func TestConfig_ExistingFields(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -249,10 +249,40 @@ func TestConfig_ExistingFields(t *testing.T) {
 	})
 }
 
+func TestConfig_LogLevelEnvNotPersisted(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+	t.Setenv("YANTA_LOG_LEVEL", "TRACE")
+
+	instance = nil
+	instanceOnce = newOnce()
+
+	require.NoError(t, Init())
+	assert.Equal(t, "trace", GetLogLevel())
+	require.NoError(t, SetSidebarVisible(false))
+
+	t.Setenv("YANTA_LOG_LEVEL", "")
+	ResetForTesting()
+	require.NoError(t, Init())
+	assert.Equal(t, "info", GetLogLevel())
+
+	t.Run("invalid env level fails init", func(t *testing.T) {
+		t.Setenv("YANTA_LOG_LEVEL", "verbose")
+		ResetForTesting()
+		assert.ErrorContains(t, Init(), "YANTA_LOG_LEVEL")
+	})
+
+	t.Run("invalid file level fails init", func(t *testing.T) {
+		configPath, err := getConfigPath()
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(configPath, []byte("log_level = \"verbose\"\n"), 0644))
+		ResetForTesting()
+		assert.ErrorContains(t, Init(), "log_level")
+	})
+}
+
 func TestConfig_SidebarVisible(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -297,8 +327,7 @@ func TestConfig_SidebarVisible(t *testing.T) {
 
 func TestConfig_ShowFooterHints(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -343,8 +372,7 @@ func TestConfig_ShowFooterHints(t *testing.T) {
 
 func TestConfig_LinuxGraphicsMode(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -377,14 +405,88 @@ func TestConfig_LinuxGraphicsMode(t *testing.T) {
 	})
 }
 
+func TestConfig_PreferencesBounds(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+
+	cases := []struct {
+		debounce, wantDebounce, panes, wantPanes int
+	}{
+		{debounce: 50, wantDebounce: 0, panes: 1, wantPanes: 0},
+		{debounce: 40000, wantDebounce: 0, panes: 9, wantPanes: 0},
+		{debounce: 500, wantDebounce: 500, panes: 4, wantPanes: 4},
+	}
+	for _, tc := range cases {
+		require.NoError(t, SetPreferencesOverrides(PreferencesOverrides{
+			Timeouts: PreferencesTimeoutsOverrides{AutoSaveDebounceMs: tc.debounce},
+			Layout:   PreferencesLayoutOverrides{MaxPanes: tc.panes},
+		}))
+		got := GetPreferencesOverrides()
+		assert.Equal(t, tc.wantDebounce, got.Timeouts.AutoSaveDebounceMs, "auto_save_debounce_ms %d", tc.debounce)
+		assert.Equal(t, tc.wantPanes, got.Layout.MaxPanes, "max_panes %d", tc.panes)
+	}
+}
+
+func TestConfig_SaveIsAtomic(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions enforced for a non-root user")
+	}
+	testenv.SetTestHome(t, t.TempDir())
+
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+	require.NoError(t, SetSidebarVisible(false))
+
+	configPath, err := getConfigPath()
+	require.NoError(t, err)
+	configDir := filepath.Dir(configPath)
+	require.NoError(t, os.Chmod(configDir, 0500))
+	t.Cleanup(func() { _ = os.Chmod(configDir, 0755) })
+
+	assert.Error(t, SetSidebarVisible(true))
+
+	var onDisk Config
+	_, err = toml.DecodeFile(configPath, &onDisk)
+	require.NoError(t, err)
+	assert.False(t, onDisk.SidebarVisible)
+
+	leftovers, err := filepath.Glob(filepath.Join(configDir, ".config-*.toml"))
+	require.NoError(t, err)
+	assert.Empty(t, leftovers)
+}
+
+func TestConfig_MalformedTOMLFailsInit(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+	require.NoError(t, SetSidebarVisible(false))
+
+	configPath, err := getConfigPath()
+	require.NoError(t, err)
+	malformed := []byte(`log_level = "in`)
+	require.NoError(t, os.WriteFile(configPath, malformed, 0644))
+
+	ResetForTesting()
+	assert.ErrorContains(t, Init(), "failed to decode config")
+
+	onDisk, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, malformed, onDisk)
+}
+
 func newOnce() sync.Once {
 	return sync.Once{}
 }
 
 func TestConfig_FeatureFlags(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanup := testenv.SetTestHome(t, tempDir)
-	defer cleanup()
+	testenv.SetTestHome(t, tempDir)
 
 	instance = nil
 	instanceOnce = newOnce()
@@ -469,4 +571,16 @@ func TestConfig_FeatureFlags(t *testing.T) {
 		assert.False(t, flags.CommandLine)
 		assert.False(t, flags.Plugins)
 	})
+}
+
+func TestConfig_KeepInBackgroundOnEveryPlatform(t *testing.T) {
+	testenv.SetTestHome(t, t.TempDir())
+	instance = nil
+	instanceOnce = newOnce()
+	require.NoError(t, Init())
+
+	require.NoError(t, SetKeepInBackground(true))
+	require.NoError(t, SetStartHidden(true))
+	assert.True(t, GetKeepInBackground())
+	assert.True(t, GetStartHidden())
 }

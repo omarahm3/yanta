@@ -7,6 +7,51 @@ const LAST_SYNC_KEY = "yanta.gitSync.lastSync";
 
 export type SyncOutcome = SyncStatus | "error";
 
+export interface SyncNotifier {
+	info: (message: string) => void;
+	success: (message: string) => void;
+	warning: (message: string) => void;
+	error: (message: string) => void;
+}
+
+const FAILED_STATUSES: ReadonlySet<SyncStatus> = new Set([
+	SyncStatus.SyncStatusPushFailed,
+	SyncStatus.SyncStatusConflict,
+	SyncStatus.SyncStatusError,
+]);
+
+export function reportSyncResult(result: SyncResult | null, notify: SyncNotifier): void {
+	if (!result) {
+		notify.info("Sync completed");
+		return;
+	}
+	switch (result.status) {
+		case SyncStatus.SyncStatusNoChanges:
+			notify.info(result.message || "No changes to sync");
+			break;
+		case SyncStatus.SyncStatusUpToDate:
+			notify.info(result.message || "Already in sync with remote");
+			break;
+		case SyncStatus.SyncStatusCommitted:
+			notify.success(result.message || `Committed ${result.filesChanged} file(s)`);
+			break;
+		case SyncStatus.SyncStatusSynced:
+			notify.success(result.message || `Synced ${result.filesChanged} file(s) to remote`);
+			break;
+		case SyncStatus.SyncStatusPushFailed:
+			notify.warning(result.message || "Committed locally, but push failed");
+			break;
+		case SyncStatus.SyncStatusConflict:
+			notify.error("Merge conflict detected. Please resolve conflicts manually.");
+			break;
+		case SyncStatus.SyncStatusError:
+			notify.error(result.message || "Sync failed");
+			break;
+		default:
+			notify.success(result.message || "Sync completed");
+	}
+}
+
 interface SyncStoreState {
 	inProgress: boolean;
 	lastSynced: { at: number; status: SyncOutcome } | null;
@@ -71,14 +116,16 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
 				persistLastSync(lastSynced);
 				return null;
 			}
+			if (FAILED_STATUSES.has(result.status)) {
+				set({ status: result.status, lastError: result.message || result.status });
+				return result;
+			}
 			const lastSynced = { at: Date.now(), status: result.status as SyncOutcome };
-			set({ lastSynced, status: result.status as SyncOutcome, lastError: null });
+			set({ lastSynced, status: result.status, lastError: null });
 			persistLastSync(lastSynced);
 			return result;
 		} catch (err) {
-			const lastSynced = { at: Date.now(), status: "error" as SyncOutcome };
-			set({ lastSynced, status: "error", lastError: String(err) });
-			persistLastSync(lastSynced);
+			set({ status: "error", lastError: String(err) });
 			throw err;
 		} finally {
 			recordCommandInFlightDelta("syncNow", -1);

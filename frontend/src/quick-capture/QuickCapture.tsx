@@ -2,7 +2,7 @@ import { Events, Window } from "@wailsio/runtime";
 import { PenLine } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { QUICK_CAPTURE_SHORTCUTS } from "@/config/public";
+import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { DeleteEntry } from "../../bindings/yanta/internal/journal/wailsservice";
 import { ListActive } from "../../bindings/yanta/internal/project/service";
 import { ShowWindow } from "../../bindings/yanta/internal/system/service";
@@ -45,6 +45,8 @@ export const QuickCapture: React.FC = () => {
 		useQuickCapture({
 			onEntrySaved: incrementJournalEntriesCreated,
 		});
+	const contentRef = useRef(content);
+	contentRef.current = content;
 	// Saved-and-closing state: when set, the success bar (Open / Undo) is shown
 	// in place of the editor actions while the window waits to auto-close.
 	const [savedEntry, setSavedEntry] = useState<SavedEntryInfo | null>(null);
@@ -160,7 +162,14 @@ export const QuickCapture: React.FC = () => {
 				// Show the success bar (Open / Undo) and auto-close after a beat.
 				setSavedEntry(result);
 				cancelPendingClose();
-				closeTimeoutRef.current = setTimeout(() => handleClose(), SAVE_CLOSE_DELAY_MS);
+				closeTimeoutRef.current = setTimeout(() => {
+					closeTimeoutRef.current = undefined;
+					if (contentRef.current.trim()) {
+						setSavedEntry(null);
+						return;
+					}
+					handleClose();
+				}, SAVE_CLOSE_DELAY_MS);
 			}
 		},
 		[save, handleClose, cancelPendingClose],
@@ -180,10 +189,11 @@ export const QuickCapture: React.FC = () => {
 		}
 	}, [content, showEscapeHint, clear, handleClose]);
 
+	const { shortcuts } = useMergedConfig();
 	const hotkeys: HotkeyConfig[] = useMemo(
 		() => [
 			{
-				...QUICK_CAPTURE_SHORTCUTS.save,
+				...shortcuts.quickCapture.save,
 				handler: (event: KeyboardEvent) => {
 					event.preventDefault();
 					if (event.repeat) return;
@@ -193,7 +203,7 @@ export const QuickCapture: React.FC = () => {
 				capture: true,
 			},
 			{
-				...QUICK_CAPTURE_SHORTCUTS.saveAndStay,
+				...shortcuts.quickCapture.saveAndStay,
 				handler: (event: KeyboardEvent) => {
 					event.preventDefault();
 					if (event.repeat) return;
@@ -203,7 +213,7 @@ export const QuickCapture: React.FC = () => {
 				capture: true,
 			},
 			{
-				...QUICK_CAPTURE_SHORTCUTS.cancel,
+				...shortcuts.quickCapture.cancel,
 				handler: (event: KeyboardEvent) => {
 					if (isAutocompleteOpenRef.current) return false;
 					event.preventDefault();
@@ -213,7 +223,7 @@ export const QuickCapture: React.FC = () => {
 				capture: true,
 			},
 		],
-		[handleSave, handleCancel],
+		[shortcuts.quickCapture, handleSave, handleCancel],
 	);
 
 	useHotkeys(hotkeys);

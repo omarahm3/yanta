@@ -65,6 +65,10 @@ const COMMAND_TO_CONFIG: Record<string, { group: string; key: string }> = {
 	"git-sync": { group: "global", key: "gitSync" },
 };
 
+// Accelerators registered on the native application menu in main.go (View menu,
+// darwin App/Window roles). Native menus consume these chords before the webview.
+const NATIVE_MENU_ACCELERATORS = ["mod+R", "F11", "ctrl+mod+F", "mod+H", "mod+alt+H", "mod+M"];
+
 describe("MRG-356: Shortcut Conflict Detection (programmatic)", () => {
 	it("should have no duplicate keys within the same scope", () => {
 		const conflicts: string[] = [];
@@ -119,6 +123,17 @@ describe("MRG-356: Shortcut Conflict Detection (programmatic)", () => {
 		}
 
 		expect(conflicts).toHaveLength(0);
+	});
+
+	it("native menu accelerators do not shadow global shortcuts", () => {
+		const globalKeys = new Set(Object.values(GLOBAL_SHORTCUTS).map((def) => normalizeKey(def.key)));
+		const shadowed = NATIVE_MENU_ACCELERATORS.filter((accel) => globalKeys.has(normalizeKey(accel)));
+		expect(shadowed).toEqual([]);
+	});
+
+	it("quit shortcuts use mod so Cmd+Q works on macOS", () => {
+		expect(GLOBAL_SHORTCUTS.quit.key).toBe("mod+q");
+		expect(GLOBAL_SHORTCUTS.forceQuit.key).toBe("mod+shift+q");
 	});
 
 	it("should resolve all COMMAND_TO_CONFIG entries to real config keys", () => {

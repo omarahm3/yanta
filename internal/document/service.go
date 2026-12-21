@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"yanta/internal/asset"
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/logger"
 	"yanta/internal/project"
 	"yanta/internal/vault"
@@ -22,6 +26,7 @@ import (
 
 type Indexer interface {
 	IndexDocument(ctx context.Context, docPath string) error
+	IndexDocumentFile(ctx context.Context, docPath string, docFile *DocumentFile) error
 	ReindexDocument(ctx context.Context, docPath string) error
 	RemoveDocument(ctx context.Context, docPath string) error
 }
@@ -44,9 +49,13 @@ type Service struct {
 	eventBus     *events.EventBus
 	saveMu       sync.Mutex // Serializes Save operations to prevent race conditions
 	watcher      Watcher
+	gitLock      *git.OperationLock
 }
 
-func NewService(db *sql.DB, store *Store, v *vault.Vault, idx Indexer, projectCache ProjectCache, eventBus *events.EventBus) *Service {
+func NewService(db *sql.DB, store *Store, v *vault.Vault, idx Indexer, projectCache ProjectCache, eventBus *events.EventBus, watcher Watcher, gitLock *git.OperationLock) *Service {
+	if gitLock == nil {
+		panic("document.NewService: gitLock is required")
+	}
 	return &Service{
 		db:           db,
 		store:        store,
@@ -55,11 +64,9 @@ func NewService(db *sql.DB, store *Store, v *vault.Vault, idx Indexer, projectCa
 		indexer:      idx,
 		projectCache: projectCache,
 		eventBus:     eventBus,
+		watcher:      watcher,
+		gitLock:      gitLock,
 	}
-}
-
-func (s *Service) SetWatcher(w Watcher) {
-	s.watcher = w
 }
 
 func (s *Service) emitEvent(eventName string, payload any) {
@@ -111,11 +118,19 @@ type SaveRequest struct {
 	Assets       map[string]string
 	Tags         []string
 	ExpectedHash string
+	// Recreate writes Path back after the file was deleted outside the app,
+	// keeping the same path so open panes, recents and links stay valid.
+	Recreate bool
 }
 
 var ErrConflict = errors.New("ERR_CONFLICT: document was modified externally")
 
 func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
+	// A pull or rebase rewrites the working tree and an abort resets it, so a
+	// save landing mid-operation would be lost; wait for the git operation.
+	releaseGit := s.gitLock.HoldShared()
+	defer releaseGit()
+
 	// Serialize Save operations to prevent race conditions where concurrent saves
 	// can cause file write conflicts and FK constraint errors during IndexDocument.
 	// This ensures that WriteFile and IndexDocument are atomic with respect to each other.
@@ -133,6 +148,10 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 
 	isNew := req.Path == ""
 	var docPath string
+
+	if isNew && req.Recreate {
+		return "", errors.New("recreate requires a path")
+	}
 
 	if isNew {
 		docID := strings.ReplaceAll(uuid.New().String(), "-", "")[:12]
@@ -162,17 +181,38 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		return "", fmt.Errorf("unsupported document kind: %q", kind)
 	}
 
-	if !isNew {
-		existing, err := s.fm.ReadFile(docPath)
+	if req.Recreate {
+		if !strings.HasPrefix(docPath, path.Join("projects", req.ProjectAlias)+"/") || !IsDocumentFileName(path.Base(docPath)) {
+			return "", fmt.Errorf("recreate path %q is not a document in project %q", docPath, req.ProjectAlias)
+		}
+		exists, err := s.fm.FileExists(docPath)
+		if err != nil {
+			return "", fmt.Errorf("checking recreate target: %w", err)
+		}
+		if exists {
+			return "", fmt.Errorf("recreate target exists: %s", docPath)
+		}
+	}
+	creating := isNew || req.Recreate
+
+	var existing *DocumentFile
+	var oldRaw []byte
+	if !creating {
+		var err error
+		existing, oldRaw, err = s.fm.ReadFileRaw(docPath)
 		if err != nil {
 			logger.WithError(err).WithField("path", docPath).Error("failed to read existing document")
 			return "", fmt.Errorf("reading existing document: %w", err)
+		}
+		if existing.Meta.Project != req.ProjectAlias {
+			return "", fmt.Errorf("project_alias %q does not match document project %q", req.ProjectAlias, existing.Meta.Project)
 		}
 		docFile.Meta.Created = existing.Meta.Created
 		// Preserve aliases across saves: SaveRequest carries none, and the file
 		// constructors reset them to an empty slice, so without this every save
 		// silently wipes a document's aliases.
 		docFile.Meta.Aliases = existing.Meta.Aliases
+		docFile.Meta.Archived = existing.Meta.Archived
 
 		// Refuse to silently convert a document's kind on update — canvas and
 		// document files have incompatible payloads, and a flip would drop the
@@ -200,20 +240,15 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		}
 	}
 
-	// Snapshot the on-disk bytes before overwriting so a failed index step can
-	// restore the exact previous content instead of destroying an existing
-	// document (files are the source of truth; an index error is transient).
-	var oldRaw []byte
+	// oldRaw snapshots the on-disk bytes so a failed index step can restore the
+	// exact previous content instead of destroying an existing document (files
+	// are the source of truth; an index error is transient).
 	var docAbsPath string
-	if !isNew {
+	if !creating {
 		var err error
 		docAbsPath, err = s.vault.DocumentPath(docPath)
 		if err != nil {
 			return "", fmt.Errorf("resolving document path: %w", err)
-		}
-		oldRaw, err = os.ReadFile(docAbsPath)
-		if err != nil {
-			return "", fmt.Errorf("reading existing document bytes: %w", err)
 		}
 	}
 
@@ -222,25 +257,17 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		return "", fmt.Errorf("writing document file: %w", err)
 	}
 
-	// Tell the watcher the content we just wrote so its debounced filesystem
-	// event for this write is recognized as a self-write and not reported as an
-	// external change. The hash is read back from disk so it is computed exactly
-	// as the watcher computes it (post-normalization), independent of any timing.
-	if s.watcher != nil {
-		if writtenHash, err := s.GetDocumentHash(ctx, docPath); err == nil {
-			s.watcher.NoteAppWrite(docPath, writtenHash)
-		} else {
-			logger.WithError(err).WithField("path", docPath).Warn("failed to hash written document for watcher reconciliation")
-		}
-	}
+	s.noteAppWrite(docPath, docFile)
 
-	if err := s.indexer.IndexDocument(ctx, docPath); err != nil {
+	if err := s.indexer.IndexDocumentFile(ctx, docPath, docFile); err != nil {
 		logger.WithError(err).WithField("path", docPath).Error("failed to index document")
-		if isNew {
+		if creating {
 			_ = s.fm.DeleteFile(docPath)
 		} else {
-			if rerr := writeFileAtomic(docAbsPath, oldRaw); rerr != nil {
+			if rerr := vault.WriteFileAtomic(docAbsPath, oldRaw, 0o600); rerr != nil {
 				logger.WithError(rerr).WithField("path", docPath).Error("failed to restore previous document content after index failure")
+			} else {
+				s.noteAppWrite(docPath, existing)
 			}
 		}
 		return "", fmt.Errorf("indexing document: %w", err)
@@ -251,7 +278,7 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		projectID = proj.ID
 	}
 
-	if isNew {
+	if creating {
 		s.emitEvent(events.EntryCreated, events.EntryCreatedData{
 			Path:      docPath,
 			ProjectID: projectID,
@@ -270,9 +297,34 @@ func (s *Service) Save(ctx context.Context, req SaveRequest) (string, error) {
 		"path":    docPath,
 		"project": req.ProjectAlias,
 		"isNew":   isNew,
-	}).Info("document saved")
+	}).Debug("document saved")
 
 	return docPath, nil
+}
+
+// noteAppWrite tells the watcher the content now on disk so its debounced
+// filesystem event is recognized as a self-write, not an external change.
+// docFile must be the normalized file WriteFile serialized (or the file parsed
+// from the restored bytes), so its hash matches what the watcher computes.
+func (s *Service) noteAppWrite(docPath string, docFile *DocumentFile) {
+	if s.watcher == nil {
+		return
+	}
+	s.watcher.NoteAppWrite(docPath, ComputeFileHash(docFile))
+}
+
+// setArchivedFlag persists a document's archive state in its file, the source
+// of truth the indexer derives doc.deleted_at from.
+func (s *Service) setArchivedFlag(docPath string, archived bool) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	docFile, err := s.fm.SetArchived(docPath, archived)
+	if err != nil {
+		return fmt.Errorf("writing archive flag: %w", err)
+	}
+	s.noteAppWrite(docPath, docFile)
+	return nil
 }
 
 func (s *Service) GetDocumentHash(ctx context.Context, path string) (string, error) {
@@ -290,7 +342,7 @@ type DocumentWithTags struct {
 }
 
 func (s *Service) Get(ctx context.Context, path string) (*DocumentWithTags, error) {
-	logger.WithField("path", path).Info("document Get called")
+	logger.WithField("path", path).Debug("document Get called")
 
 	if strings.TrimSpace(path) == "" {
 		logger.Warn("document Get called with empty path")
@@ -342,7 +394,7 @@ func (s *Service) Get(ctx context.Context, path string) (*DocumentWithTags, erro
 	logger.WithFields(map[string]any{
 		"path":  path,
 		"title": doc.Title,
-	}).Info("document Get completed successfully")
+	}).Debug("document Get completed successfully")
 
 	return &DocumentWithTags{
 		Document: doc,
@@ -397,16 +449,15 @@ func (s *Service) ListByProject(ctx context.Context, projectAlias string, includ
 		return nil, fmt.Errorf("invalid project_alias: %w", err)
 	}
 
-	if limit <= 0 {
-		limit = 50
-	}
-	if offset < 0 {
-		offset = 0
+	if limit < 0 || offset < 0 {
+		return nil, fmt.Errorf("invalid pagination: limit=%d offset=%d", limit, offset)
 	}
 
 	filters := &GetFilters{
 		ProjectAlias:   &projectAlias,
 		IncludeDeleted: includeArchived,
+		Limit:          limit,
+		Offset:         offset,
 	}
 
 	docs, err := s.store.Get(ctx, filters)
@@ -445,18 +496,7 @@ func (s *Service) ListByProject(ctx context.Context, projectAlias string, includ
 
 		cleanedAliases[doc.ProjectAlias] = struct{}{}
 	}
-	docs = filtered
-
-	if offset >= len(docs) {
-		return []*Document{}, nil
-	}
-
-	end := offset + limit
-	if end > len(docs) {
-		end = len(docs)
-	}
-
-	result := docs[offset:end]
+	result := filtered
 
 	s.emitEvent(events.EntryListAccessed, map[string]any{
 		"projectId": projectAlias,
@@ -519,6 +559,10 @@ func (s *Service) SoftDelete(ctx context.Context, path string) error {
 		return fmt.Errorf("getting document: %w", err)
 	}
 
+	if err := s.setArchivedFlag(path, true); err != nil {
+		return err
+	}
+
 	if err := s.store.SoftDelete(ctx, path); err != nil {
 		logger.WithError(err).WithField("path", path).Error("failed to soft delete document")
 		return fmt.Errorf("soft deleting document: %w", err)
@@ -551,27 +595,16 @@ func (s *Service) Restore(ctx context.Context, path string) error {
 		return errors.New("path is required")
 	}
 
-	filters := &GetFilters{
-		ProjectAlias:   nil,
-		IncludeDeleted: true,
-	}
-
-	docs, err := s.store.Get(ctx, filters)
+	doc, err := s.store.GetByPathIncludingDeleted(ctx, path)
 	if err != nil {
-		logger.WithError(err).WithField("path", path).Error("failed to query documents")
-		return fmt.Errorf("querying documents: %w", err)
+		return fmt.Errorf("getting document: %w", err)
 	}
-
-	var doc *Document
-	for _, d := range docs {
-		if d.Path == path && d.DeletedAt != "" {
-			doc = d
-			break
-		}
-	}
-
-	if doc == nil {
+	if doc.DeletedAt == "" {
 		return fmt.Errorf("document not found or not deleted: %s", path)
+	}
+
+	if err := s.setArchivedFlag(path, false); err != nil {
+		return err
 	}
 
 	if err := s.store.Restore(ctx, path); err != nil {
@@ -607,6 +640,20 @@ func (s *Service) SoftDeleteByProject(ctx context.Context, projectAlias string) 
 		return fmt.Errorf("invalid project_alias: %w", err)
 	}
 
+	docs, err := s.store.Get(ctx, &GetFilters{ProjectAlias: &projectAlias})
+	if err != nil {
+		return fmt.Errorf("listing project documents: %w", err)
+	}
+	for _, doc := range docs {
+		if err := s.setArchivedFlag(doc.Path, true); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				logger.WithField("path", doc.Path).Warn("document file missing; archiving row only, the next scan prunes it")
+				continue
+			}
+			return fmt.Errorf("archiving %s: %w", doc.Path, err)
+		}
+	}
+
 	if err := s.store.SoftDeleteByProject(ctx, projectAlias); err != nil {
 		logger.WithError(err).WithField("projectAlias", projectAlias).Error("failed to soft delete documents by project")
 		return fmt.Errorf("soft deleting documents by project: %w", err)
@@ -617,12 +664,37 @@ func (s *Service) SoftDeleteByProject(ctx context.Context, projectAlias string) 
 	return nil
 }
 
+func (s *Service) RestoreByProject(ctx context.Context, projectAlias string) error {
+	projectAlias = strings.TrimSpace(projectAlias)
+	if err := project.ValidateAlias(projectAlias); err != nil {
+		return fmt.Errorf("invalid project_alias: %w", err)
+	}
+
+	paths, err := s.store.ListPathsArchivedWithProject(ctx, projectAlias)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if err := s.Restore(ctx, path); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				logger.WithField("path", path).Warn("document file missing; leaving row archived, the next scan prunes it")
+				continue
+			}
+			return fmt.Errorf("restoring %s: %w", path, err)
+		}
+	}
+
+	logger.WithField("projectAlias", projectAlias).Info("documents restored by project")
+
+	return nil
+}
+
 func (s *Service) HardDelete(ctx context.Context, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("path is required")
 	}
 
-	doc, err := s.store.GetByPath(ctx, path)
+	doc, err := s.store.GetByPathIncludingDeleted(ctx, path)
 	if err != nil {
 		logger.WithError(err).WithField("path", path).Error("failed to get document for hard deletion")
 		return fmt.Errorf("getting document: %w", err)
@@ -691,6 +763,17 @@ func (s *Service) HardDeleteBatch(ctx context.Context, paths []string) error {
 		deletedDocs[path] = doc
 	}
 
+	staged, err := s.stageDeletes(paths)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			restoreStaged(staged)
+		}
+	}()
+
 	for _, path := range paths {
 		if err := s.store.HardDeleteTx(ctx, tx, path); err != nil {
 			logger.WithError(err).WithField("path", path).Error("failed to hard delete document from database in batch")
@@ -701,12 +784,15 @@ func (s *Service) HardDeleteBatch(ctx context.Context, paths []string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing transaction: %w", err)
 	}
+	committed = true
+
+	for _, sd := range staged {
+		if err := os.Remove(sd.staged); err != nil {
+			logger.WithError(err).WithField("path", sd.staged).Error("failed to remove staged document file after batch hard delete")
+		}
+	}
 
 	for _, path := range paths {
-		if err := s.fm.DeleteFile(path); err != nil {
-			logger.WithError(err).WithField("path", path).Warn("failed to delete document file from vault in batch")
-		}
-
 		if err := s.indexer.RemoveDocument(ctx, path); err != nil {
 			logger.WithError(err).WithField("path", path).Warn("failed to remove from index in batch")
 		}
@@ -729,6 +815,52 @@ func (s *Service) HardDeleteBatch(ctx context.Context, paths []string) error {
 	logger.WithField("count", len(paths)).Info("documents hard deleted in batch")
 
 	return nil
+}
+
+type stagedDelete struct {
+	abs    string
+	staged string
+}
+
+// stageDeletes renames each document file aside so a batch never unlinks a file
+// before its rows commit. On error every file already moved is put back.
+func (s *Service) stageDeletes(paths []string) ([]stagedDelete, error) {
+	var staged []stagedDelete
+	fail := func(err error) ([]stagedDelete, error) {
+		restoreStaged(staged)
+		return nil, err
+	}
+	for _, p := range paths {
+		abs, err := s.vault.DocumentPath(p)
+		if err != nil {
+			return fail(fmt.Errorf("resolving document file %s: %w", p, err))
+		}
+		info, err := os.Lstat(abs)
+		if errors.Is(err, fs.ErrNotExist) {
+			logger.WithField("path", p).Warn("document file already missing; removing metadata only")
+			continue
+		}
+		if err != nil {
+			return fail(fmt.Errorf("checking document file %s: %w", p, err))
+		}
+		if info.IsDir() {
+			return fail(fmt.Errorf("document file %s is a directory", p))
+		}
+		tmp := filepath.Join(filepath.Dir(abs), ".tmp-delete-"+filepath.Base(abs)+".tmp")
+		if err := os.Rename(abs, tmp); err != nil {
+			return fail(fmt.Errorf("staging document file %s for deletion: %w", p, err))
+		}
+		staged = append(staged, stagedDelete{abs: abs, staged: tmp})
+	}
+	return staged, nil
+}
+
+func restoreStaged(staged []stagedDelete) {
+	for _, sd := range staged {
+		if err := os.Rename(sd.staged, sd.abs); err != nil {
+			logger.WithError(err).WithField("path", sd.abs).Error("failed to restore staged document file")
+		}
+	}
 }
 
 func (s *Service) HardDeleteByProject(ctx context.Context, projectAlias string) error {
@@ -771,60 +903,80 @@ func (s *Service) HardDeleteByProject(ctx context.Context, projectAlias string) 
 	return nil
 }
 
-func (s *Service) MoveToProject(ctx context.Context, docPath string, targetAlias string) error {
+func (s *Service) MoveToProject(ctx context.Context, docPath string, targetAlias string) (string, error) {
 	docPath = strings.TrimSpace(docPath)
 	if docPath == "" {
-		return errors.New("path is required")
+		return "", errors.New("path is required")
 	}
 
 	targetAlias = strings.TrimSpace(targetAlias)
 	if err := project.ValidateAlias(targetAlias); err != nil {
-		return fmt.Errorf("invalid target alias: %w", err)
+		return "", fmt.Errorf("invalid target alias: %w", err)
 	}
 
-	// Verify target project exists
-	_, err := s.projectCache.GetByAlias(ctx, targetAlias)
-	if err != nil {
-		return fmt.Errorf("target project not found: %w", err)
+	if _, err := s.projectCache.GetByAlias(ctx, targetAlias); err != nil {
+		return "", fmt.Errorf("target project not found: %w", err)
 	}
 
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 
-	// Read existing document file
 	docFile, err := s.fm.ReadFile(docPath)
 	if err != nil {
-		return fmt.Errorf("reading document: %w", err)
+		return "", fmt.Errorf("reading document: %w", err)
 	}
 
-	// Get existing DB record
 	doc, err := s.store.GetByPath(ctx, docPath)
 	if err != nil {
-		return fmt.Errorf("getting document: %w", err)
+		return "", fmt.Errorf("getting document: %w", err)
 	}
 
-	// Verify source != target
 	if doc.ProjectAlias == targetAlias {
-		return errors.New("document is already in the target project")
+		return "", errors.New("document is already in the target project")
 	}
 
 	sourceAlias := doc.ProjectAlias
+	newPath := path.Join("projects", targetAlias, path.Base(docPath))
 
-	// Update file meta
+	exists, err := s.fm.FileExists(newPath)
+	if err != nil {
+		return "", fmt.Errorf("checking target path: %w", err)
+	}
+	if exists {
+		return "", fmt.Errorf("target path already exists: %s", newPath)
+	}
+
+	if err := s.relocateAssets(docFile, sourceAlias, targetAlias); err != nil {
+		return "", err
+	}
+
 	docFile.Meta.Project = targetAlias
 	docFile.Meta.Updated = time.Now()
 
-	// Write updated file
-	if err := s.fm.WriteFile(docPath, docFile); err != nil {
-		return fmt.Errorf("writing document: %w", err)
+	if err := s.fm.WriteFile(newPath, docFile); err != nil {
+		return "", fmt.Errorf("writing document: %w", err)
+	}
+	s.noteAppWrite(newPath, docFile)
+
+	// The new path is indexed before the old row is dropped so its asset links
+	// never reach zero; any failure from here on leaves a duplicate, not a loss.
+	if err := s.indexer.IndexDocument(ctx, newPath); err != nil {
+		_ = s.fm.DeleteFile(newPath)
+		return "", fmt.Errorf("indexing document: %w", err)
 	}
 
-	// Re-index (reads file and updates DB record)
-	if err := s.indexer.IndexDocument(ctx, docPath); err != nil {
-		return fmt.Errorf("indexing document: %w", err)
+	if err := s.fm.DeleteFile(docPath); err != nil && !errors.Is(err, ErrNotFound) {
+		return "", fmt.Errorf("deleting old document file: %w", err)
 	}
 
-	// Emit events
+	if err := s.store.HardDelete(ctx, docPath); err != nil {
+		return "", fmt.Errorf("deleting old document record: %w", err)
+	}
+
+	if err := s.indexer.RemoveDocument(ctx, docPath); err != nil {
+		logger.WithError(err).WithField("path", docPath).Warn("failed to remove old path from index")
+	}
+
 	fromProjectID := sourceAlias
 	if proj, err := s.projectCache.GetByAlias(ctx, sourceAlias); err == nil && proj != nil {
 		fromProjectID = proj.ID
@@ -836,6 +988,7 @@ func (s *Service) MoveToProject(ctx context.Context, docPath string, targetAlias
 
 	s.emitEvent(events.EntryMoved, events.EntryMovedData{
 		Path:          docPath,
+		NewPath:       newPath,
 		FromProjectID: fromProjectID,
 		ToProjectID:   toProjectID,
 	})
@@ -844,9 +997,64 @@ func (s *Service) MoveToProject(ctx context.Context, docPath string, targetAlias
 
 	logger.WithFields(map[string]any{
 		"path":        docPath,
+		"newPath":     newPath,
 		"fromProject": sourceAlias,
 		"toProject":   targetAlias,
 	}).Info("document moved to project")
+
+	return newPath, nil
+}
+
+// relocateAssets copies every asset the document references in the source
+// project into the target project and rewrites its refs, because asset refs
+// embed the project alias and the source project's assets dir can be deleted.
+func (s *Service) relocateAssets(docFile *DocumentFile, sourceAlias, targetAlias string) error {
+	prefix := "/assets/" + sourceAlias + "/"
+	relocate := func(ref string) (string, error) {
+		if !strings.HasPrefix(ref, prefix) {
+			return ref, nil
+		}
+		hash, ext, err := asset.ParseAssetRef(ref)
+		if err != nil {
+			return "", fmt.Errorf("parsing asset ref %q: %w", ref, err)
+		}
+		data, err := asset.ReadAsset(s.vault, sourceAlias, hash, ext)
+		if err != nil {
+			return "", fmt.Errorf("reading asset %q: %w", ref, err)
+		}
+		if _, err := asset.WriteAsset(s.vault, targetAlias, data, ext); err != nil {
+			return "", fmt.Errorf("copying asset %q: %w", ref, err)
+		}
+		return "/assets/" + targetAlias + "/" + hash + ext, nil
+	}
+
+	var walk func(blocks []BlockNoteBlock) error
+	walk = func(blocks []BlockNoteBlock) error {
+		for _, block := range blocks {
+			if url, ok := block.Props["url"].(string); ok {
+				rewritten, err := relocate(url)
+				if err != nil {
+					return err
+				}
+				block.Props["url"] = rewritten
+			}
+			if err := walk(block.Children); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(docFile.Blocks); err != nil {
+		return err
+	}
+
+	for fileID, ref := range docFile.Assets {
+		rewritten, err := relocate(ref)
+		if err != nil {
+			return err
+		}
+		docFile.Assets[fileID] = rewritten
+	}
 
 	return nil
 }

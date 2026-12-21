@@ -19,8 +19,11 @@ export const LoggingSection = React.forwardRef<HTMLDivElement, LoggingSectionPro
 				>
 					<div className="space-y-4">
 						<div className="space-y-2">
-							<Label variant="uppercase">Log Level</Label>
+							<Label htmlFor="logging-level" variant="uppercase">
+								Log Level
+							</Label>
 							<Select
+								id="logging-level"
 								value={systemInfo?.app.logLevel || "info"}
 								onChange={onLogLevelChange}
 								options={logLevelOptions}

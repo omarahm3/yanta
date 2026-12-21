@@ -11,6 +11,7 @@ import {
 } from "../../bindings/yanta/internal/plugins/wailsservice";
 import { OpenDirectoryDialogWithTitle } from "../../bindings/yanta/internal/system/service";
 import { useNotification } from "../shared/hooks";
+import { usePreferencesStore } from "../shared/stores/preferences.store";
 
 export type PluginInstallRecord = InstallRecord & {
 	status?: string;
@@ -92,6 +93,7 @@ export function usePluginSettings(pluginFeatureEnabled = true) {
 		try {
 			const records = await ListInstalled();
 			setPlugins(Array.isArray(records) ? (records as PluginInstallRecord[]) : []);
+			await usePreferencesStore.getState().loadOverrides();
 		} catch (err) {
 			setErrorMessage(toErrorMessage(err));
 		} finally {
@@ -149,6 +151,7 @@ export function usePluginSettings(pluginFeatureEnabled = true) {
 			if (!pluginFeatureEnabled) return;
 			try {
 				await SetPluginEnabled(pluginId, nextEnabled);
+				await usePreferencesStore.getState().loadOverrides();
 				setPlugins((prev) =>
 					prev.map((plugin) =>
 						plugin.manifest.ID === pluginId ? { ...plugin, enabled: nextEnabled } : plugin,

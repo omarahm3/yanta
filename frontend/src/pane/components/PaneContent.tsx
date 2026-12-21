@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
-import { PANE_SHORTCUTS } from "@/config/public";
+import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { useHotkey } from "../../hotkeys";
 import { useEscapeHandler } from "../../shared/hooks";
 import { useLatestRef } from "../../shared/hooks/useLatestRef";
@@ -48,8 +48,9 @@ export const PaneContent: React.FC<PaneContentProps> = ({ paneId, documentPath }
 		setShowPicker(false);
 	}, [documentPath]);
 
+	const { shortcuts } = useMergedConfig();
 	useHotkey({
-		...PANE_SHORTCUTS.documentPicker,
+		...shortcuts.pane.documentPicker,
 		allowInInput: true,
 		capture: true,
 		handler: (e: KeyboardEvent) => {
@@ -94,7 +95,6 @@ export const PaneContent: React.FC<PaneContentProps> = ({ paneId, documentPath }
 			const droppedDocumentPath = e.dataTransfer.getData(MIME_DOCUMENT_PATH);
 			if (droppedDocumentPath) {
 				openDocumentInPane(paneId, droppedDocumentPath);
-				setActivePane(paneId);
 				return;
 			}
 

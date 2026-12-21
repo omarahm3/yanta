@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import React from "react";
 import { vi } from "vitest";
@@ -118,9 +118,9 @@ vi.mock("../config", async (importOriginal) => {
 		...actual,
 		GLOBAL_SHORTCUTS: {
 			help: { key: "shift+/", description: "Toggle help" },
-			quit: { key: "ctrl+q", description: "Quit (background if enabled)" },
+			quit: { key: "mod+q", description: "Quit (background if enabled)" },
 			forceQuit: {
-				key: "ctrl+shift+q",
+				key: "mod+shift+q",
 				description: "Force quit application",
 			},
 			commandPalette: { key: "mod+K", description: "Open command palette" },
@@ -200,7 +200,7 @@ describe("App hotkeys", () => {
 		expect(hotkey).toBeDefined();
 
 		await act(async () => {
-			hotkey?.handler(new KeyboardEvent("keydown", { key: "?", shiftKey: true }));
+			fireEvent.keyDown(document, { key: "?", shiftKey: true });
 		});
 
 		expect(openHelp).toHaveBeenCalledTimes(1);
@@ -222,7 +222,7 @@ describe("App hotkeys", () => {
 		expect(hotkey?.capture).toBe(true);
 
 		await act(async () => {
-			hotkey?.handler(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+			fireEvent.keyDown(document, { key: "k", ctrlKey: true });
 		});
 
 		expect(palette).toHaveAttribute("data-open", "true");

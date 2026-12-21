@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,12 +15,16 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"yanta/internal/config"
 )
 
 const packageSignatureFile = "signature.json"
 const signatureAlgorithmEd25519 = "ed25519"
+
+var excludedPluginDirs = map[string]struct{}{
+	".git":         {},
+	".keys":        {},
+	"node_modules": {},
+}
 
 type PackageSignature struct {
 	Algorithm   string `json:"algorithm"`
@@ -38,11 +43,11 @@ type TrustedPublisherKey struct {
 }
 
 func (s *Service) trustedKeysPath() (string, error) {
-	dataDir := strings.TrimSpace(config.GetDataDirectory())
-	if dataDir == "" {
-		return "", fmt.Errorf("resolve data directory: empty data directory")
+	root, err := s.pluginDir()
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(dataDir, "plugins", "trusted_keys.json"), nil
+	return filepath.Join(root, "trusted_keys.json"), nil
 }
 
 func (s *Service) loadTrustedKeys() (map[string]TrustedPublisherKey, error) {
@@ -79,8 +84,11 @@ func (s *Service) persistTrustedKeys(keys map[string]TrustedPublisherKey) error 
 	if err != nil {
 		return fmt.Errorf("encode trusted keys: %w", err)
 	}
-	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		return fmt.Errorf("write trusted keys: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("restrict trusted keys permissions: %w", err)
 	}
 	return nil
 }
@@ -155,20 +163,23 @@ func (s *Service) RemoveTrustedPublisherKey(keyID string) error {
 	return s.persistTrustedKeys(keys)
 }
 
-func computePluginDigest(root string) (string, error) {
+func ComputePluginDigest(root string) (string, error) {
 	files := make([]string, 0, 32)
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
-		}
-		if d.IsDir() {
-			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if _, excluded := excludedPluginDirs[d.Name()]; excluded && rel != "." {
+				return fmt.Errorf("plugin contains excluded directory %s", rel)
+			}
+			return nil
+		}
 		if rel == packageSignatureFile {
 			return nil
 		}
@@ -182,14 +193,14 @@ func computePluginDigest(root string) (string, error) {
 	sort.Strings(files)
 	hash := sha256.New()
 	for _, rel := range files {
-		hash.Write([]byte(rel))
-		hash.Write([]byte{0})
 		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return "", fmt.Errorf("read %s for digest: %w", rel, err)
 		}
-		hash.Write(content)
-		hash.Write([]byte{0})
+		hash.Write(binary.BigEndian.AppendUint64(nil, uint64(len(rel))))
+		hash.Write([]byte(rel))
+		fileSum := sha256.Sum256(content)
+		hash.Write(fileSum[:])
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -226,9 +237,9 @@ func verifyPackageSignature(root string, keys map[string]TrustedPublisherKey) (I
 		return InstallMetadata{}, pluginError(PluginErrInvalidSignature, "signature keyId and publisherId are required")
 	}
 
-	digest, err := computePluginDigest(root)
+	digest, err := ComputePluginDigest(root)
 	if err != nil {
-		return InstallMetadata{}, err
+		return InstallMetadata{}, pluginError(PluginErrBadSource, err.Error())
 	}
 	if !strings.EqualFold(strings.TrimSpace(sig.Digest), digest) {
 		return InstallMetadata{}, pluginError(PluginErrTamperedPackage, "digest mismatch")

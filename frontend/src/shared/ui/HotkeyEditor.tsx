@@ -3,6 +3,7 @@ import { HotkeyInput } from "./HotkeyInput";
 import { Toggle } from "./Toggle";
 
 export interface HotkeyEditorProps {
+	label: string;
 	value: string;
 	enabled: boolean;
 	onValueChange: (hotkey: string) => void;
@@ -16,6 +17,7 @@ export interface HotkeyEditorProps {
  * Click the input, press your desired hotkey to save it, Esc to cancel.
  */
 export const HotkeyEditor: React.FC<HotkeyEditorProps> = ({
+	label,
 	value,
 	enabled,
 	onValueChange,
@@ -35,12 +37,18 @@ export const HotkeyEditor: React.FC<HotkeyEditorProps> = ({
 						</div>
 					)}
 				</div>
-				<Toggle checked={enabled} onChange={onEnabledChange} disabled={disabled} />
+				<Toggle
+					label="Enable hotkey"
+					checked={enabled}
+					onChange={onEnabledChange}
+					disabled={disabled}
+				/>
 			</div>
 
 			{/* Hotkey input (only shown when enabled) */}
 			{enabled && (
 				<HotkeyInput
+					label={label}
 					value={value}
 					onChange={onValueChange}
 					disabled={disabled}

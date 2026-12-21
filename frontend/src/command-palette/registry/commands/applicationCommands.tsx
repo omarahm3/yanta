@@ -10,6 +10,7 @@ import {
 	ZoomIn,
 	ZoomOut,
 } from "lucide-react";
+import { ShowQuickCapture } from "../../../../bindings/yanta/internal/window/service";
 import { useGlobalSearchStore } from "../../../global-search/globalSearch.store";
 import { useSearchIndexStore } from "../../../search-index/searchIndex.store";
 import { usePreferencesStore } from "../../../shared/stores/preferences.store";
@@ -36,7 +37,7 @@ export function registerApplicationCommands(
 			group: "Application",
 			keywords: ["quick", "capture", "note", "notebook", "entry"],
 			action: () => {
-				onNavigate("quick-capture");
+				void ShowQuickCapture();
 				handleClose();
 			},
 		},
@@ -94,10 +95,7 @@ export function registerApplicationCommands(
 				const current = usePreferencesStore.getState().overrides?.appearance?.theme ?? "dark";
 				const next = current === "dark" ? "light" : current === "light" ? "system" : "dark";
 				try {
-					await usePreferencesStore.getState().saveOverrides({
-						...usePreferencesStore.getState().overrides,
-						appearance: { ...usePreferencesStore.getState().overrides?.appearance, theme: next },
-					});
+					await usePreferencesStore.getState().saveOverrides({ appearance: { theme: next } });
 					notification.info(`Theme: ${next}`);
 				} catch {
 					notification.error("Failed to change theme");

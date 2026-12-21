@@ -4,13 +4,15 @@
  * Used by hotkey registration and by Help/Settings display.
  */
 
+import { isMacPlatform } from "@/hotkeys/utils/hotkeyMatcher";
+
 export type ShortcutDef = { key: string; description: string };
 
 /** Global app shortcuts (App.tsx, HelpModal) */
 export const GLOBAL_SHORTCUTS = {
 	help: { key: "shift+/", description: "Toggle help" },
-	quit: { key: "ctrl+q", description: "Quit (background if enabled)" },
-	forceQuit: { key: "ctrl+shift+q", description: "Force quit application" },
+	quit: { key: "mod+q", description: "Quit (background if enabled)" },
+	forceQuit: { key: "mod+shift+q", description: "Force quit application" },
 	commandPalette: { key: "mod+K", description: "Open command palette" },
 	globalSearch: { key: "mod+shift+F", description: "Search all documents" },
 	today: { key: "mod+T", description: "Jump to today's journal" },
@@ -24,6 +26,15 @@ export const GLOBAL_SHORTCUTS = {
 /** Sidebar (Layout.tsx) */
 export const SIDEBAR_SHORTCUTS = {
 	toggle: { key: "ctrl+b", description: "Toggle sidebar" },
+} as const satisfies Record<string, ShortcutDef>;
+
+/** Vim-style `g` leader sequences (useLeaderKeys). Not user-overridable. */
+export const LEADER_SHORTCUTS = {
+	dashboard: { key: "g d", description: "Go to Documents" },
+	journal: { key: "g j", description: "Go to Journal" },
+	search: { key: "g s", description: "Go to Search" },
+	projects: { key: "g p", description: "Go to Projects" },
+	settings: { key: "g ,", description: "Go to Settings" },
 } as const satisfies Record<string, ShortcutDef>;
 
 /** Pane (PaneContent, usePaneHotkeys) */
@@ -49,7 +60,7 @@ export const DOCUMENT_SHORTCUTS = {
 	back: { key: "Escape", description: "Unfocus editor, or go back to dashboard" },
 	unfocus: { key: "mod+shift+C", description: "Unfocus editor" },
 	focusEditor: { key: "Enter", description: "Focus editor when unfocused" },
-	deleteBlock: { key: "ctrl+d", description: "Delete block (Document page)" },
+	deleteBlock: { key: "mod+shift+Backspace", description: "Delete block (Document page)" },
 	moveBlockUp: { key: "mod+shift+ArrowUp", description: "Move block up" },
 	moveBlockDown: { key: "mod+shift+ArrowDown", description: "Move block down" },
 	duplicateBlock: { key: "mod+shift+D", description: "Duplicate block" },
@@ -73,6 +84,7 @@ export const DASHBOARD_SHORTCUTS = {
 	restore: { key: "mod+U", description: "Restore archived documents" },
 	exportMd: { key: "mod+E", description: "Export selected documents to markdown" },
 	exportPdf: { key: "mod+shift+E", description: "Export selected documents to PDF" },
+	togglePin: { key: "mod+shift+P", description: "Pin/unpin highlighted document in sidebar" },
 } as const satisfies Record<string, ShortcutDef>;
 
 /** Journal (useJournalController) */
@@ -171,21 +183,13 @@ const KEY_DISPLAY_MAP_LOWER: Record<string, string> = Object.fromEntries(
 	Object.entries(KEY_DISPLAY_MAP).map(([k, v]) => [k.toLowerCase(), v]),
 );
 
-let _isMacCached: boolean | undefined;
-
-export function getIsMac(): boolean {
-	if (_isMacCached !== undefined) return _isMacCached;
-	_isMacCached = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-	return _isMacCached;
-}
-
 /**
  * Format hotkey string for display.
  * Platform-aware: on macOS uses ⌘/⇧/⌥/^ symbols, elsewhere uses Ctrl/Shift/Alt text.
  * "mod" → ⌘ (Mac) / Ctrl (other), "ctrl" → ^ (Mac) / Ctrl (other).
  */
 export function formatShortcutKeyForDisplay(key: string): string {
-	const isMac = getIsMac();
+	const isMac = isMacPlatform();
 	const parts = key.split("+");
 
 	if (isMac) {
@@ -255,13 +259,31 @@ export function parseDisplayKeyToConfigKey(displayKey: string, platform: string)
 		.join("+");
 }
 
+/**
+ * Hidden from Settings because no consumer reads them, the browser handles them
+ * natively (search Tab/Enter/Esc), or the binding matches e.code (pane.focusMode:
+ * Alt+Z yields "Ω" on macOS, so event.key matching cannot honor a rebind).
+ */
+const NON_REBINDABLE = new Set([
+	"commandLine.focusCommandLine",
+	"commandLine.exitCommandLine",
+	"projects.selectAll",
+	"projects.toggleArchivedProjects",
+	"search.toResults",
+	"search.open",
+	"search.unfocus",
+	"pane.focusMode",
+]);
+
 /** Flatten all config shortcuts for Settings table. IDs use config key names (e.g. global.help) for stable, safe identifiers. */
 export function getShortcutsForSettings(): { id: string; action: string; key: string }[] {
 	const entries: { id: string; action: string; key: string }[] = [];
 
 	const pushAll = (group: string, defs: Record<string, ShortcutDef>) => {
 		for (const [name, def] of Object.entries(defs)) {
-			entries.push({ id: `${group}.${name}`, action: def.description, key: def.key });
+			const id = `${group}.${name}`;
+			if (NON_REBINDABLE.has(id)) continue;
+			entries.push({ id, action: def.description, key: def.key });
 		}
 	};
 
@@ -302,7 +324,9 @@ export function getShortcutsForSettingsFromMerged(shortcuts: {
 	const entries: { id: string; action: string; key: string }[] = [];
 	const pushAll = (group: string, defs: Record<string, ShortcutDef>) => {
 		for (const [name, def] of Object.entries(defs)) {
-			entries.push({ id: `${group}.${name}`, action: def.description, key: def.key });
+			const id = `${group}.${name}`;
+			if (NON_REBINDABLE.has(id)) continue;
+			entries.push({ id, action: def.description, key: def.key });
 		}
 	};
 	pushAll("global", shortcuts.global);

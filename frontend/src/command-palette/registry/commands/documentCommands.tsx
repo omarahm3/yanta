@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, FileDown, Image, Save, Search } from "lucide-react";
+import { Archive, ArchiveRestore, FileDown, Image, Pin, Save, Search } from "lucide-react";
 import { ExportDocumentRequest } from "../../../../bindings/yanta/internal/document/models";
 import {
 	ExportDocument,
@@ -9,6 +9,7 @@ import { ExportRequest } from "../../../../bindings/yanta/internal/export";
 import { ExportToPDF } from "../../../../bindings/yanta/internal/export/service";
 import { OpenDirectoryDialog } from "../../../../bindings/yanta/internal/system/service";
 import { useDocumentCommandStore } from "../../../shared/stores/documentCommand.store";
+import { useSidebarStateStore } from "../../../shared/stores/sidebarState.store";
 import type { CommandOption } from "../../../shared/ui";
 import { getShortcutForCommand } from "../../../shared/utils/shortcuts";
 import type { CommandRegistry, CommandRegistryContext } from "../types";
@@ -47,6 +48,32 @@ export function registerDocumentCommands(
 			action: () => {
 				handleClose();
 				useDocumentCommandStore.getState().requestFind();
+			},
+		});
+
+		commands.push({
+			id: "toggle-pin-document",
+			icon: <Pin className="text-lg" />,
+			text: "Pin/Unpin Document in Sidebar",
+			group: "Document",
+			keywords: ["pin", "unpin", "sidebar", "favorite"],
+			action: () => {
+				handleClose();
+				const currentDocument = getSelectedDocument();
+				if (!currentDocument?.path) {
+					notification.error("No document open");
+					return;
+				}
+				const sidebar = useSidebarStateStore.getState();
+				if (sidebar.isPinned(currentDocument.path)) {
+					sidebar.unpinDocument(currentDocument.path);
+				} else {
+					sidebar.pinDocument({
+						path: currentDocument.path,
+						title: currentDocument.title,
+						projectAlias: currentDocument.projectAlias,
+					});
+				}
 			},
 		});
 

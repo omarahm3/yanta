@@ -294,7 +294,6 @@ tasks:
         fi
 
         # Platform-specific configuration
-        USE_WEBKIT41=false
         GOOS_TARGET=""
         GOARCH_TARGET="amd64"
         CC_OVERRIDE=""
@@ -362,8 +361,6 @@ tasks:
               exit 1
             fi
             GOOS_TARGET="linux"
-            USE_WEBKIT41=true
-            BUILD_TAGS="-tags webkit2_41"
             ;;
 
           arch)
@@ -373,8 +370,6 @@ tasks:
               exit 1
             fi
             GOOS_TARGET="linux"
-            USE_WEBKIT41=true
-            BUILD_TAGS="-tags webkit2_41"
             ;;
 
           osx|mac|macos)
@@ -458,7 +453,13 @@ tasks:
 
         # Execute build
         echo "Compiling Go binary..."
-        if [ -n "$BUILD_TAGS" ]; then
+        if [ "$GOOS_TARGET" = "darwin" ]; then
+          for arch in arm64 amd64; do
+            GOARCH=$arch go build $BUILD_TAGS -ldflags "$LD_FLAGS" -o "${OUTPUT_PATH}-${arch}" .
+          done
+          lipo -create -output "$OUTPUT_PATH" "${OUTPUT_PATH}-arm64" "${OUTPUT_PATH}-amd64"
+          rm "${OUTPUT_PATH}-arm64" "${OUTPUT_PATH}-amd64"
+        elif [ -n "$BUILD_TAGS" ]; then
           go build $BUILD_TAGS -ldflags "$LD_FLAGS" -o "$OUTPUT_PATH" .
         else
           go build -ldflags "$LD_FLAGS" -o "$OUTPUT_PATH" .

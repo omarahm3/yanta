@@ -60,3 +60,35 @@ describe("useHelpModalController global commands gating", () => {
 		expect(result.current.filteredGlobalCommands.map((c) => c.command)).toContain("switch @alias");
 	});
 });
+
+describe("useHelpModalController navigation section", () => {
+	it("documents the g-leader keys and no unbound nav shortcuts", () => {
+		const { result } = renderHook(() => useHelpModalController());
+		const navigation = result.current.filteredSections.find((s) => s.id === "navigation");
+		expect(navigation?.shortcuts).toEqual([
+			{ key: "G D", description: "Go to Documents" },
+			{ key: "G J", description: "Go to Journal" },
+			{ key: "G S", description: "Go to Search" },
+			{ key: "G P", description: "Go to Projects" },
+			{ key: "G ,", description: "Go to Settings" },
+		]);
+
+		const stale = result.current.filteredSections
+			.flatMap((s) => s.shortcuts)
+			.filter(
+				(s) => ["Ctrl+J", "Ctrl+E", "Ctrl+D"].includes(s.key) && /^(Go to|Recent)/.test(s.description),
+			);
+		expect(stale).toEqual([]);
+	});
+});
+
+describe("useHelpModalController global section", () => {
+	it("documents F8 for reaching toast actions", () => {
+		const { result } = renderHook(() => useHelpModalController());
+		const global = result.current.filteredSections.find((s) => s.id === "global");
+		expect(global?.shortcuts).toContainEqual({
+			key: "F8",
+			description: "Focus notifications (reach Undo)",
+		});
+	});
+});

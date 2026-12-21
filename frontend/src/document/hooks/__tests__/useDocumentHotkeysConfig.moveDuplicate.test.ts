@@ -1,5 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { EditorHandle } from "../../../editor/types";
 import { useDocumentHotkeysConfig } from "../useDocumentHotkeysConfig";
 
 vi.mock("@/config/usePreferencesOverrides", () => ({
@@ -22,6 +23,20 @@ vi.mock("@/config/usePreferencesOverrides", () => ({
 		},
 	}),
 }));
+
+function createEditorFixture() {
+	const dom = document.createElement("div");
+	const inside = document.createElement("p");
+	dom.appendChild(inside);
+	const editorRef = { current: { prosemirrorView: { dom } } as unknown as EditorHandle };
+	return { editorRef, inside };
+}
+
+function keyFrom(target: Node, init: KeyboardEventInit): KeyboardEvent {
+	const event = new KeyboardEvent("keydown", { cancelable: true, ...init });
+	Object.defineProperty(event, "target", { value: target });
+	return event;
+}
 
 describe("useDocumentHotkeysConfig - move/duplicate", () => {
 	it("registers moveBlockUp hotkey with mod+shift+ArrowUp", () => {
@@ -119,7 +134,7 @@ describe("useDocumentHotkeysConfig - move/duplicate", () => {
 
 	it("moveBlockUp handler calls the moveBlockUp callback", () => {
 		const isActivePaneRef = { current: true };
-		const editorRef = { current: null };
+		const { editorRef, inside } = createEditorFixture();
 		const moveBlockUp = vi.fn();
 
 		const { result } = renderHook(() =>
@@ -145,19 +160,14 @@ describe("useDocumentHotkeysConfig - move/duplicate", () => {
 		);
 
 		const moveUpHotkey = result.current.find((h) => h.key === "mod+shift+ArrowUp");
-		const event = new KeyboardEvent("keydown", {
-			key: "ArrowUp",
-			ctrlKey: true,
-			shiftKey: true,
-		});
-		moveUpHotkey?.handler(event);
+		moveUpHotkey?.handler(keyFrom(inside, { key: "ArrowUp", ctrlKey: true, shiftKey: true }));
 
 		expect(moveBlockUp).toHaveBeenCalledTimes(1);
 	});
 
 	it("duplicateBlock handler calls the duplicateBlock callback", () => {
 		const isActivePaneRef = { current: true };
-		const editorRef = { current: null };
+		const { editorRef, inside } = createEditorFixture();
 		const duplicateBlock = vi.fn();
 
 		const { result } = renderHook(() =>
@@ -183,12 +193,7 @@ describe("useDocumentHotkeysConfig - move/duplicate", () => {
 		);
 
 		const duplicateHotkey = result.current.find((h) => h.key === "mod+shift+D");
-		const event = new KeyboardEvent("keydown", {
-			key: "D",
-			ctrlKey: true,
-			shiftKey: true,
-		});
-		duplicateHotkey?.handler(event);
+		duplicateHotkey?.handler(keyFrom(inside, { key: "D", ctrlKey: true, shiftKey: true }));
 
 		expect(duplicateBlock).toHaveBeenCalledTimes(1);
 	});

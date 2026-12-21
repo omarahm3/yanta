@@ -1,4 +1,5 @@
 import { formatShortcutKeyForDisplay } from "@/config/shortcuts";
+import { createHotkeyMatcher } from "@/hotkeys/utils/hotkeyMatcher";
 import { getMergedConfig } from "@/shared/stores/preferences.store";
 
 type CommandId =
@@ -36,34 +37,30 @@ const COMMAND_TO_CONFIG: Partial<Record<CommandId, { group: string; key: string 
 	"git-sync": { group: "global", key: "gitSync" },
 };
 
-const COMMAND_KEYBOARD_MAPPINGS: Record<CommandId, ShortcutMapping> = {
-	"nav-journal": { key: "J", ctrlKey: true },
-	"nav-search": { key: "F", ctrlKey: true, shiftKey: true },
+const COMMAND_KEYBOARD_MAPPINGS: Partial<Record<CommandId, ShortcutMapping>> = {
 	"new-document": { key: "N", ctrlKey: true },
-	"nav-settings": { key: ",", ctrlKey: true },
 	"git-sync": { key: "S", ctrlKey: true, shiftKey: true },
-	"nav-dashboard": { key: "D", ctrlKey: true },
-	"nav-projects": { key: "P", ctrlKey: true, shiftKey: true },
 	"toggle-sidebar": { key: "B", ctrlKey: true },
 	"command-palette": { key: "K", ctrlKey: true },
-	"show-help": { key: "?" },
 	"nav-today": { key: "T", ctrlKey: true },
 	"switch-last": { key: "Tab", ctrlKey: true },
 	"save-document": { key: "S", ctrlKey: true },
 	"find-in-document": { key: "F", ctrlKey: true },
 };
 
+function configKeyFor(id: CommandId): string | undefined {
+	const mapping = COMMAND_TO_CONFIG[id];
+	if (!mapping) return undefined;
+	const config = getMergedConfig();
+	const group = config.shortcuts[mapping.group as keyof typeof config.shortcuts];
+	if (!group) return undefined;
+	return (group as Record<string, { key: string }>)[mapping.key]?.key;
+}
+
 export function getShortcutForCommand(commandId: string): string | undefined {
-	const mapping = COMMAND_TO_CONFIG[commandId as CommandId];
-	if (mapping) {
-		const config = getMergedConfig();
-		const group = config.shortcuts[mapping.group as keyof typeof config.shortcuts];
-		if (group) {
-			const shortcutDef = (group as Record<string, { key: string }>)[mapping.key];
-			if (shortcutDef?.key) {
-				return formatShortcutKeyForDisplay(shortcutDef.key);
-			}
-		}
+	const configKey = configKeyFor(commandId as CommandId);
+	if (configKey) {
+		return formatShortcutKeyForDisplay(configKey);
 	}
 	const staticMapping = COMMAND_KEYBOARD_MAPPINGS[commandId as CommandId];
 	if (staticMapping) {
@@ -78,18 +75,22 @@ export function getShortcutForCommand(commandId: string): string | undefined {
 }
 
 export function getCommandIdForKeyboardEvent(event: KeyboardEvent): CommandId | undefined {
-	const mod = event.ctrlKey || event.metaKey;
+	if (!event.ctrlKey && !event.metaKey) return undefined;
+	for (const id of Object.keys(COMMAND_TO_CONFIG) as CommandId[]) {
+		const configKey = configKeyFor(id);
+		if (configKey && createHotkeyMatcher(configKey)(event)) {
+			return id;
+		}
+	}
 	for (const [id, mapping] of Object.entries(COMMAND_KEYBOARD_MAPPINGS) as [
 		CommandId,
 		ShortcutMapping,
 	][]) {
-		const modMatch = mapping.ctrlKey ? mod : !mod;
+		if (id in COMMAND_TO_CONFIG || !mapping.ctrlKey) continue;
 		const shiftMatch = mapping.shiftKey === undefined ? true : !!mapping.shiftKey === event.shiftKey;
 		const keyMatch =
-			event.key.toUpperCase() === mapping.key ||
-			(event.key === "?" && mapping.key === "?") ||
-			(event.key === "," && mapping.key === ",");
-		if (modMatch && shiftMatch && keyMatch) {
+			event.key.toUpperCase() === mapping.key || (event.key === "," && mapping.key === ",");
+		if (shiftMatch && keyMatch) {
 			return id;
 		}
 	}

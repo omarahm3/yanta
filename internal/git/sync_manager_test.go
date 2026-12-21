@@ -10,32 +10,23 @@ import (
 	"time"
 	"yanta/internal/config"
 	"yanta/internal/db"
+	"yanta/internal/testenv"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// setupTestConfig sets up a test config and returns a cleanup function
+// setupTestConfig points the config at an isolated home and returns a cleanup function
 func setupTestConfig(t *testing.T, tempDir string, gitCfg config.GitSyncConfig) func() {
 	t.Helper()
 
-	// Save current config
-	originalDataDir := config.GetDataDirectory()
-	originalGitCfg := config.GetGitSyncConfig()
-
-	// Setup test config
+	testenv.SetTestHome(t, t.TempDir())
 	config.ResetForTesting()
 	require.NoError(t, config.Init())
 	require.NoError(t, config.SetDataDirectory(tempDir))
 	require.NoError(t, config.SetGitSyncConfig(gitCfg))
 
-	// Return cleanup function
-	return func() {
-		config.ResetForTesting()
-		require.NoError(t, config.Init())
-		require.NoError(t, config.SetDataDirectory(originalDataDir))
-		require.NoError(t, config.SetGitSyncConfig(originalGitCfg))
-	}
+	return config.ResetForTesting
 }
 
 // setupTestDB creates a test database with migrations
@@ -900,4 +891,87 @@ func TestSyncManager_PushWithRebaseRetry_NoReindexOnCleanPush(t *testing.T) {
 	status := sm.pushWithRebaseRetry(ctx, localDir, "master")
 	assert.Equal(t, SyncStatusSynced, status)
 	assert.Equal(t, 0, reindexCalled, "reindex callback must NOT fire when no pull was needed")
+}
+
+func TestSyncManager_CleanTree_SkipsBackup(t *testing.T) {
+	skipIfNoGit(t)
+
+	tempDir := t.TempDir()
+	setupGitRepo(t, tempDir)
+	writeRepoFile(t, tempDir, ".gitignore", "yanta.db*\n.backups/\n")
+	writeRepoFile(t, tempDir, "vault/note.md", "# Test Note")
+	ctx := context.Background()
+	gitService := NewService()
+	require.NoError(t, gitService.AddAll(ctx, tempDir))
+	require.NoError(t, gitService.Commit(ctx, tempDir, "vault"))
+
+	cleanup := setupTestConfig(t, tempDir, config.GitSyncConfig{
+		Enabled:        true,
+		AutoCommit:     true,
+		CommitInterval: 10,
+	})
+	defer cleanup()
+	require.NoError(t, config.SetBackupConfig(config.BackupConfig{Enabled: true, MaxBackups: 10}))
+
+	database, err := db.OpenDB(filepath.Join(tempDir, "yanta.db"))
+	require.NoError(t, err)
+	require.NoError(t, db.RunMigrations(database))
+	t.Cleanup(func() { db.CloseDB(database) })
+
+	sm := NewSyncManager(database)
+	defer sm.Shutdown()
+
+	sm.NotifyChange("phantom")
+	sm.ForceSync()
+
+	assert.NoDirExists(t, filepath.Join(tempDir, ".backups"), "a sync with nothing to commit must not back up")
+	assert.False(t, sm.HasPendingChanges())
+}
+
+func TestSyncManager_PullOnly_IntegratesRemoteChanges(t *testing.T) {
+	skipIfNoGit(t)
+
+	tempDir := t.TempDir()
+	remoteDir := filepath.Join(tempDir, "remote.git")
+	localDir := filepath.Join(tempDir, "local")
+	remoteWorkDir := filepath.Join(tempDir, "remote-work")
+	ctx := context.Background()
+	gitService := NewService()
+
+	require.NoError(t, runGit(ctx, "", "init", "--bare", remoteDir))
+	require.NoError(t, runGit(ctx, "", "clone", remoteDir, localDir))
+	configureGitUser(t, localDir)
+	writeRepoFile(t, localDir, "vault/initial.txt", "initial")
+	require.NoError(t, gitService.Add(ctx, localDir, "vault/"))
+	require.NoError(t, gitService.Commit(ctx, localDir, "initial commit"))
+	require.NoError(t, gitService.Push(ctx, localDir, "origin", "master"))
+
+	require.NoError(t, runGit(ctx, "", "clone", remoteDir, remoteWorkDir))
+	configureGitUser(t, remoteWorkDir)
+	writeRepoFile(t, remoteWorkDir, "vault/remote.txt", "remote change")
+	require.NoError(t, gitService.Add(ctx, remoteWorkDir, "vault/"))
+	require.NoError(t, gitService.Commit(ctx, remoteWorkDir, "remote commit"))
+	require.NoError(t, gitService.Push(ctx, remoteWorkDir, "origin", "master"))
+
+	cleanup := setupTestConfig(t, localDir, config.GitSyncConfig{
+		Enabled:        true,
+		AutoCommit:     true,
+		AutoPush:       true,
+		CommitInterval: 10,
+	})
+	defer cleanup()
+
+	sm := NewSyncManager(setupTestDB(t, tempDir))
+	defer sm.Shutdown()
+
+	var reindexCalled int
+	sm.SetReindexFunc(func(ctx context.Context, headBefore, headAfter string) {
+		reindexCalled++
+	})
+
+	result := sm.pullOnly(ctx)
+	require.NotNil(t, result)
+	assert.Equal(t, SyncStatusUpToDate, result.Status)
+	assert.FileExists(t, filepath.Join(localDir, "vault", "remote.txt"))
+	assert.Equal(t, 1, reindexCalled, "reindex must fire once after pulling remote changes")
 }

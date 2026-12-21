@@ -7,7 +7,8 @@ import {
 	selectCanGoForward,
 	useNavHistoryStore,
 } from "@/shared/stores/navHistory.store";
-import { useSyncStore } from "@/shared/stores/sync.store";
+import { type SyncOutcome, useSyncStore } from "@/shared/stores/sync.store";
+import { SyncStatus } from "../../bindings/yanta/internal/git/models";
 import { useHotkeys } from "../hotkeys";
 import { useProjectContext } from "../project";
 import {
@@ -30,6 +31,18 @@ import {
 import { cn } from "../shared/utils/cn";
 import { useTitleBarContext } from "./context";
 import { useProjectSwitchNotification } from "./hooks/useProjectSwitchNotification";
+
+function getSyncFailureLabel(status: SyncOutcome | null): string | null {
+	switch (status) {
+		case SyncStatus.SyncStatusConflict:
+			return "Sync conflict";
+		case SyncStatus.SyncStatusPushFailed:
+		case SyncStatus.SyncStatusError:
+			return "Sync failed";
+		default:
+			return null;
+	}
+}
 
 function formatLastSync(timestamp: number): string {
 	if (!timestamp || !Number.isFinite(timestamp)) return "never";
@@ -78,6 +91,7 @@ export interface LayoutProps {
 	children: ReactNode;
 	onRegisterToggleSidebar?: (handler: () => void) => void;
 	hasSelection?: boolean;
+	selectionArchived?: boolean;
 	documentCount?: number;
 }
 
@@ -121,6 +135,7 @@ export const Layout: React.FC<LayoutProps> = ({
 	children,
 	onRegisterToggleSidebar,
 	hasSelection,
+	selectionArchived,
 	documentCount,
 }) => {
 	const { sidebarVisible, toggleSidebar, isLoading: sidebarLoading } = useSidebarSetting();
@@ -128,7 +143,12 @@ export const Layout: React.FC<LayoutProps> = ({
 	const { currentProject } = useProjectContext();
 	useProjectSwitchNotification();
 	const { heightInRem } = useTitleBarContext();
-	const { hints: footerHints } = useFooterHints({ currentPage, hasSelection, documentCount });
+	const { hints: footerHints } = useFooterHints({
+		currentPage,
+		hasSelection,
+		selectionArchived,
+		documentCount,
+	});
 	const { isBelowLg } = useResponsive();
 	const [manualSidebarOpen, setManualSidebarOpen] = useState(false);
 	const canGoBack = useNavHistoryStore(selectCanGoBack);
@@ -136,6 +156,9 @@ export const Layout: React.FC<LayoutProps> = ({
 	const { status: gitStatus, isLoading: gitStatusLoading } = useGitStatus(30_000);
 	const syncInProgress = useSyncStore((s) => s.inProgress);
 	const lastSynced = useSyncStore((s) => s.lastSynced);
+	const syncStatus = useSyncStore((s) => s.status);
+	const syncError = useSyncStore((s) => s.lastError);
+	const syncFailureLabel = getSyncFailureLabel(syncStatus);
 	const goBack = useCallback(() => {
 		if (typeof window !== "undefined" && useNavHistoryStore.getState().index > 0) {
 			window.history.back();
@@ -216,7 +239,15 @@ export const Layout: React.FC<LayoutProps> = ({
 			className="layout-root relative flex overflow-hidden font-sans text-sm leading-relaxed bg-bg-dark text-text selection:bg-accent/30 selection:text-text-bright"
 			style={layoutStyle}
 		>
+			<button
+				type="button"
+				onClick={() => contentRef.current?.focus()}
+				className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-40 focus:px-3 focus:py-2 focus:rounded-md focus:bg-accent focus:text-bg"
+			>
+				Skip to main content
+			</button>
 			<div
+				inert={!sidebarShown}
 				className={cn(
 					"sidebar-transition relative z-20 h-full",
 					sidebarShown ? "sidebar-visible" : "sidebar-hidden",
@@ -233,12 +264,6 @@ export const Layout: React.FC<LayoutProps> = ({
 				role="main"
 				className="flex flex-col flex-1 overflow-hidden main-content-transition relative z-10 bg-bg"
 			>
-				<a
-					href="#main-content"
-					className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-40 focus:px-3 focus:py-2 focus:rounded-md focus:bg-accent focus:text-bg"
-				>
-					Skip to main content
-				</a>
 				{currentPage !== "settings" && (
 					<div className="sticky top-0 z-40">
 						<HeaderBar
@@ -279,7 +304,8 @@ export const Layout: React.FC<LayoutProps> = ({
 					<div
 						ref={contentRef}
 						id="main-content"
-						className="h-full w-full overflow-y-auto overflow-x-hidden p-0 animate-fade-in scroll-smooth"
+						tabIndex={-1}
+						className="h-full w-full overflow-y-auto overflow-x-hidden p-0 animate-fade-in scroll-smooth focus:outline-none"
 					>
 						{children}
 					</div>
@@ -294,6 +320,11 @@ export const Layout: React.FC<LayoutProps> = ({
 							<div className="flex items-center gap-2 px-3 shrink-0">
 								{lastSynced && (
 									<span className="text-xs text-text-dim">Last synced {formatLastSync(lastSynced.at)}</span>
+								)}
+								{syncFailureLabel && (
+									<span className="text-xs text-red" title={syncError ?? undefined}>
+										{syncFailureLabel}
+									</span>
 								)}
 								<GitStatusIndicator
 									status={gitStatus}

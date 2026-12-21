@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -785,10 +786,9 @@ func writeRepoFile(t *testing.T, root, rel, content string) {
 	require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 }
 
-// The heal is driven by the allowlist, not .gitignore: a stray tracked file
-// outside SyncPaths is untracked even though nothing ignores it, while vault
-// content and .gitignore stay.
-func TestUntrackNonAllowlisted(t *testing.T) {
+// Only machine-local junk YANTA used to commit is untracked; user files outside
+// the vault (README.md, docs/, stray.txt) stay tracked.
+func TestUntrackLocalJunk(t *testing.T) {
 	skipIfNoGit(t)
 	ctx := context.Background()
 	service := NewService()
@@ -798,22 +798,26 @@ func TestUntrackNonAllowlisted(t *testing.T) {
 	configureGitUser(t, dir)
 
 	writeRepoFile(t, dir, "vault/note.json", "{}")
-	writeRepoFile(t, dir, "vault/sub/deep.json", "{}")
-	writeRepoFile(t, dir, ".gitignore", "yanta.db*\n")
+	writeRepoFile(t, dir, ".gitignore", "node_modules/\n")
+	writeRepoFile(t, dir, "README.md", "# notes")
+	writeRepoFile(t, dir, "docs/guide.md", "guide")
+	writeRepoFile(t, dir, "stray.txt", "hand-added, not ignored")
 	writeRepoFile(t, dir, "backups/snap/d.json", "{}")
 	writeRepoFile(t, dir, "graphics-startup.marker", "x")
-	writeRepoFile(t, dir, "stray.txt", "hand-added, not ignored")
+	writeRepoFile(t, dir, "yanta.db", "sqlite")
 	require.NoError(t, service.AddAll(ctx, dir))
 	require.NoError(t, service.Commit(ctx, dir, "mixed tracked set"))
 
-	n, err := service.UntrackNonAllowlisted(ctx, dir)
+	n, err := service.UntrackLocalJunk(ctx, dir)
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
 
 	assert.ElementsMatch(t, []string{
 		".gitignore",
+		"README.md",
+		"docs/guide.md",
+		"stray.txt",
 		"vault/note.json",
-		"vault/sub/deep.json",
 	}, gitTracked(t, dir))
 }
 
@@ -892,3 +896,146 @@ func TestGetDiffNameStatus(t *testing.T) {
 	assert.Equal(t, "A", statusMap["vault/projects/@test/doc-2.json"])
 	assert.Equal(t, "M", statusMap["vault/projects/@test/doc-1.json"])
 }
+
+func TestGetStatus_ConfiguresRepoOncePerService(t *testing.T) {
+	skipIfNoGit(t)
+
+	service := NewService()
+	tempDir := t.TempDir()
+	ctx := context.Background()
+	require.NoError(t, service.Init(ctx, tempDir))
+	configureGitUser(t, tempDir)
+
+	configPath := filepath.Join(tempDir, ".git", "config")
+	_, err := service.GetStatus(ctx, tempDir)
+	require.NoError(t, err)
+	first, err := os.Stat(configPath)
+	require.NoError(t, err)
+
+	time.Sleep(20 * time.Millisecond)
+	_, err = service.GetStatus(ctx, tempDir)
+	require.NoError(t, err)
+	second, err := os.Stat(configPath)
+	require.NoError(t, err)
+
+	assert.Equal(t, first.ModTime(), second.ModTime(), "a second GetStatus on the same service must not rewrite .git/config")
+}
+
+func TestGetDiffNameStatus_RejectsNonHexRefs(t *testing.T) {
+	skipIfNoGit(t)
+
+	service := NewService()
+	tempDir := t.TempDir()
+	ctx := context.Background()
+	require.NoError(t, service.Init(ctx, tempDir))
+	configureGitUser(t, tempDir)
+
+	writeRepoFile(t, tempDir, "vault/projects/@test/doc-1.json", `{"title":"first"}`)
+	require.NoError(t, service.Add(ctx, tempDir, SyncPaths...))
+	require.NoError(t, service.Commit(ctx, tempDir, "initial"))
+	writeRepoFile(t, tempDir, "vault/projects/@test/doc-1.json", `{"title":"second"}`)
+	require.NoError(t, service.Add(ctx, tempDir, SyncPaths...))
+	require.NoError(t, service.Commit(ctx, tempDir, "second"))
+
+	victim := filepath.Join(tempDir, "victim.txt")
+	require.NoError(t, os.WriteFile(victim, []byte("important"), 0o644))
+
+	_, err := service.GetDiffNameStatus(ctx, tempDir, "--output="+tempDir+"/", "/victim.txt")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid commit id")
+
+	content, err := os.ReadFile(victim)
+	require.NoError(t, err)
+	assert.Equal(t, "important", string(content))
+}
+
+func TestNewGitCmd_StripsRepoRedirectEnv(t *testing.T) {
+	t.Setenv("GIT_DIR", "/nonexistent/other/.git")
+	t.Setenv("GIT_WORK_TREE", "/nonexistent/other")
+	t.Setenv("GIT_INDEX_FILE", "/nonexistent/other/.git/index")
+
+	cmd := NewService().newGitCmd(context.Background(), t.TempDir(), "status")
+
+	for _, e := range cmd.Env {
+		for _, p := range []string{"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE="} {
+			assert.False(t, strings.HasPrefix(e, p), "inherited %s leaked into git env: %s", p, e)
+		}
+	}
+	assert.Contains(t, cmd.Env, "GIT_TERMINAL_PROMPT=0")
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+}
+
+func gitSSHCommandEnv(env []string) []string {
+	var out []string
+	for _, e := range env {
+		if strings.HasPrefix(e, "GIT_SSH_COMMAND=") {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestNewGitCmd_RespectsUserSSHConfig(t *testing.T) {
+	t.Run("GIT_SSH set", func(t *testing.T) {
+		unsetEnvForTest(t, "GIT_SSH_COMMAND")
+		t.Setenv("GIT_SSH", "plink.exe")
+
+		cmd := NewService().newGitCmd(context.Background(), t.TempDir(), "status")
+		assert.Empty(t, gitSSHCommandEnv(cmd.Env))
+	})
+
+	t.Run("core.sshCommand set in repo", func(t *testing.T) {
+		skipIfNoGit(t)
+		unsetEnvForTest(t, "GIT_SSH_COMMAND")
+		unsetEnvForTest(t, "GIT_SSH")
+		ctx := context.Background()
+		service := NewService()
+
+		withSSH := t.TempDir()
+		require.NoError(t, runGit(ctx, withSSH, "init"))
+		require.NoError(t, runGit(ctx, withSSH, "config", "core.sshCommand", "ssh -i k"))
+		assert.Empty(t, gitSSHCommandEnv(service.newGitCmd(ctx, withSSH, "status").Env))
+
+		plain := t.TempDir()
+		require.NoError(t, runGit(ctx, plain, "init"))
+		assert.Equal(t, []string{"GIT_SSH_COMMAND=ssh -o BatchMode=yes"},
+			gitSSHCommandEnv(service.newGitCmd(ctx, plain, "status").Env))
+	})
+}
+
+func TestRefArgsRejectOptionLikeValues(t *testing.T) {
+	skipIfNoGit(t)
+	ctx := context.Background()
+	service := NewService()
+
+	remoteDir := t.TempDir()
+	require.NoError(t, runGit(ctx, "", "init", "--bare", remoteDir))
+	dir := t.TempDir()
+	require.NoError(t, service.Init(ctx, dir))
+	configureGitUser(t, dir)
+	require.NoError(t, service.SetRemote(ctx, dir, "origin", remoteDir))
+	writeRepoFile(t, dir, "vault/a.json", "{}")
+	require.NoError(t, service.AddAll(ctx, dir))
+	require.NoError(t, service.Commit(ctx, dir, "first"))
+
+	marker := filepath.Join(t.TempDir(), "pwned")
+	errs := map[string]error{
+		"push branch":      service.Push(ctx, dir, "origin", "--force"),
+		"pull rebase":      service.PullRebase(ctx, dir, "origin", "--upload-pack=touch "+marker),
+		"pull remote":      service.Pull(ctx, dir, "--upload-pack=touch "+marker, "master"),
+		"fetch remote":     service.Fetch(ctx, dir, "--upload-pack=touch "+marker),
+		"ahead/behind ref": aheadBehindErr(service.GetAheadBehind(ctx, dir, "--all")),
+	}
+	for name, err := range errs {
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "must not start with '-'", name)
+	}
+	assert.NoFileExists(t, marker)
+}
+
+func aheadBehindErr(_ *AheadBehind, err error) error { return err }

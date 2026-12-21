@@ -4,7 +4,18 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"yanta/internal/blocktype"
 )
+
+func mustBlocks(t *testing.T, md string) []Block {
+	t.Helper()
+	blocks, err := MarkdownToBlocks(md)
+	if err != nil {
+		t.Fatalf("MarkdownToBlocks(%q): %v", md, err)
+	}
+	return blocks
+}
 
 // inlineOf unmarshals a block's Content into []Inline for assertions.
 func inlineOf(t *testing.T, b Block) []Inline {
@@ -40,7 +51,7 @@ func TestMarkdownToBlocks_Types(t *testing.T) {
 		"```",
 	}, "\n")
 
-	blocks := MarkdownToBlocks(md)
+	blocks := mustBlocks(t, md)
 
 	want := []struct {
 		typ  string
@@ -93,7 +104,7 @@ func TestMarkdownToBlocks_Types(t *testing.T) {
 }
 
 func TestInlineStyles_Parse(t *testing.T) {
-	blocks := MarkdownToBlocks("**bold** _italic_ `code` ~~strike~~ [text](https://ex.com)")
+	blocks := mustBlocks(t, "**bold** _italic_ `code` ~~strike~~ [text](https://ex.com)")
 	if len(blocks) != 1 || blocks[0].Type != "paragraph" {
 		t.Fatalf("expected 1 paragraph, got %+v", blocks)
 	}
@@ -129,7 +140,7 @@ func TestInlineStyles_Parse(t *testing.T) {
 
 func TestNestedStyle(t *testing.T) {
 	// bold wrapping italic: both styles should land on the inner text node.
-	blocks := MarkdownToBlocks("**bold _and italic_**")
+	blocks := mustBlocks(t, "**bold _and italic_**")
 	items := inlineOf(t, blocks[0])
 	var found bool
 	for _, it := range items {
@@ -144,7 +155,7 @@ func TestNestedStyle(t *testing.T) {
 
 func TestStylesSerializeAsObjectNotNull(t *testing.T) {
 	// BlockNote requires styles to be an object, never null.
-	blocks := MarkdownToBlocks("plain text")
+	blocks := mustBlocks(t, "plain text")
 	data, err := json.Marshal(blocks)
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +169,7 @@ func TestStylesSerializeAsObjectNotNull(t *testing.T) {
 }
 
 func TestEmptyInput(t *testing.T) {
-	blocks := MarkdownToBlocks("")
+	blocks := mustBlocks(t, "")
 	if blocks == nil {
 		t.Fatal("MarkdownToBlocks(\"\") returned nil; want non-nil empty slice")
 	}
@@ -172,7 +183,7 @@ func TestEmptyInput(t *testing.T) {
 }
 
 func TestBlocksToMarkdown_Basic(t *testing.T) {
-	md := BlocksToMarkdown(MarkdownToBlocks("# Title\n\nHello **world**"))
+	md := BlocksToMarkdown(mustBlocks(t, "# Title\n\nHello **world**"))
 	for _, want := range []string{"# Title", "Hello **world**"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("output missing %q:\n%s", want, md)
@@ -186,7 +197,7 @@ func TestRoundTripStable(t *testing.T) {
 	md := strings.Join([]string{
 		"# Title",
 		"",
-		"A paragraph with **bold**, _italic_, `code`, and a [link](https://example.com).",
+		"A paragraph with **bold**, _italic_, **bold _and italic_**, `code`, and a [link](https://example.com).",
 		"",
 		"## Subheading",
 		"",
@@ -206,8 +217,8 @@ func TestRoundTripStable(t *testing.T) {
 		"```",
 	}, "\n")
 
-	r1 := BlocksToMarkdown(MarkdownToBlocks(md))
-	r2 := BlocksToMarkdown(MarkdownToBlocks(r1))
+	r1 := BlocksToMarkdown(mustBlocks(t, md))
+	r2 := BlocksToMarkdown(mustBlocks(t, r1))
 
 	if r1 != r2 {
 		t.Errorf("round-trip not stable:\n--- r1 ---\n%s\n--- r2 ---\n%s", r1, r2)
@@ -216,7 +227,7 @@ func TestRoundTripStable(t *testing.T) {
 	for _, want := range []string{
 		"# Title",
 		"## Subheading",
-		"**bold**", "_italic_", "`code`", "[link](https://example.com)",
+		"**bold**", "*italic*", "`code`", "[link](https://example.com)",
 		"- first", "1. one", "2. two",
 		"- [ ] todo", "- [x] done",
 		"> a quote",
@@ -240,7 +251,7 @@ func TestBridgeShape(t *testing.T) {
 		Children []docBlock      `json:"children,omitempty"`
 	}
 
-	blocks := MarkdownToBlocks("# H\n\ntext with `code`")
+	blocks := mustBlocks(t, "# H\n\ntext with `code`")
 	data, err := json.Marshal(blocks)
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +272,7 @@ func TestBridgeShape(t *testing.T) {
 
 // P1.10: indented list items nest under their parent and round-trip.
 func TestMarkdownToBlocksNestsIndentedLists(t *testing.T) {
-	blocks := MarkdownToBlocks("- parent\n  - child\n    - grandchild\n- sibling")
+	blocks := mustBlocks(t, "- parent\n  - child\n    - grandchild\n- sibling")
 
 	if len(blocks) != 2 {
 		t.Fatalf("expected 2 top-level blocks, got %d", len(blocks))
@@ -285,7 +296,7 @@ func TestMarkdownToBlocksNestsIndentedLists(t *testing.T) {
 
 // A blank-line paragraph between two lists resets nesting.
 func TestMarkdownToBlocksParagraphResetsList(t *testing.T) {
-	blocks := MarkdownToBlocks("- a\n\nbreak\n\n- b")
+	blocks := mustBlocks(t, "- a\n\nbreak\n\n- b")
 	if len(blocks) != 3 {
 		t.Fatalf("expected 3 top-level blocks, got %d", len(blocks))
 	}
@@ -293,5 +304,87 @@ func TestMarkdownToBlocksParagraphResetsList(t *testing.T) {
 		if len(blocks[i].Children) != 0 {
 			t.Errorf("block %d should have no children", i)
 		}
+	}
+}
+
+func TestParseInline_Adversarial(t *testing.T) {
+	cases := []struct {
+		name    string
+		md      string
+		wantErr string
+		check   func(t *testing.T, items []Inline)
+	}{
+		{name: "intraword underscores stay literal", md: "call my_func_name now", check: func(t *testing.T, items []Inline) {
+			if len(items) != 1 || items[0].Text != "call my_func_name now" || boolFrom(items[0].Styles, "italic") {
+				t.Errorf("got %+v, want one plain text run", items)
+			}
+		}},
+		{name: "standalone underscores italicize", md: "_ital_", check: func(t *testing.T, items []Inline) {
+			if len(items) != 1 || items[0].Text != "ital" || !boolFrom(items[0].Styles, "italic") {
+				t.Errorf("got %+v, want italic ital", items)
+			}
+		}},
+		{name: "javascript scheme rejected", md: "[x](javascript:alert(1))", wantErr: "javascript"},
+		{name: "file scheme rejected", md: "[a](file:///etc/passwd)", wantErr: "file"},
+		{name: "balanced parens in href", md: "[a](https://x/(y))", check: func(t *testing.T, items []Inline) {
+			if len(items) != 1 || items[0].Type != "link" || items[0].Href != "https://x/(y)" {
+				t.Errorf("got %+v, want link to https://x/(y)", items)
+			}
+		}},
+		{name: "mailto allowed", md: "[m](mailto:a@b.c)", check: func(t *testing.T, items []Inline) {
+			if len(items) != 1 || items[0].Href != "mailto:a@b.c" {
+				t.Errorf("got %+v, want mailto link", items)
+			}
+		}},
+		{name: "relative path allowed", md: "[r](/assets/@w/x.png)", check: func(t *testing.T, items []Inline) {
+			if len(items) != 1 || items[0].Href != "/assets/@w/x.png" {
+				t.Errorf("got %+v, want relative link", items)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, err := MarkdownToBlocks(tc.md)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one naming %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(blocks) != 1 {
+				t.Fatalf("got %d blocks, want 1", len(blocks))
+			}
+			tc.check(t, inlineOf(t, blocks[0]))
+		})
+	}
+}
+
+func TestRoundTrip_IntrawordItalic(t *testing.T) {
+	in := []Block{{Type: "paragraph", Content: marshalInline([]Inline{
+		{Type: "text", Text: "foo", Styles: map[string]any{}},
+		{Type: "text", Text: "bar", Styles: map[string]any{"italic": true}},
+		{Type: "text", Text: "baz", Styles: map[string]any{}},
+	})}}
+	items := inlineOf(t, mustBlocks(t, BlocksToMarkdown(in))[0])
+	if len(items) != 3 || items[1].Text != "bar" || !boolFrom(items[1].Styles, "italic") {
+		t.Errorf("intraword italic lost on round trip: %+v", items)
+	}
+}
+
+func TestRoundTrip_Image(t *testing.T) {
+	in := []Block{{Type: blocktype.Image, Props: map[string]any{"url": "/assets/@w/abc.png", "caption": "cap"}}}
+	out := mustBlocks(t, BlocksToMarkdown(in))
+	if len(out) != 1 || out[0].Type != blocktype.Image {
+		t.Fatalf("got %+v, want one image block", out)
+	}
+	if out[0].Props["url"] != "/assets/@w/abc.png" || out[0].Props["caption"] != "cap" {
+		t.Errorf("image props = %+v", out[0].Props)
+	}
+
+	if _, err := MarkdownToBlocks("![x](javascript:alert(1))"); err == nil || !strings.Contains(err.Error(), "javascript") {
+		t.Errorf("err = %v, want disallowed scheme error", err)
 	}
 }

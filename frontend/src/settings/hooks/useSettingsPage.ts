@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SETTINGS_SHORTCUTS } from "@/config/shortcuts";
+import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { useHelp } from "../../help";
 import { useHotkeys } from "../../hotkeys";
 import {
@@ -60,7 +60,6 @@ const SECTION_ROWS: Record<SettingsSectionId, { title: string; description: stri
 		{ title: "Keep running in background", description: "closing window hides instead of quitting" },
 		{ title: "Start hidden", description: "launch minimized to background" },
 		{ title: "Frameless window", description: "remove window borders title bar linux" },
-		{ title: "Launch at startup", description: "autostart login boot mac windows" },
 	],
 	appearance: [
 		{ title: "Theme", description: "dark light system mode" },
@@ -239,22 +238,43 @@ export function useSettingsPage({
 		[sectionIds],
 	);
 
-	const handleNextSection = useCallback(() => {
-		const idx = sectionIds.indexOf(activeSection);
-		setActiveSection(sectionIds[Math.min(idx + 1, sectionIds.length - 1)]);
-	}, [activeSection, sectionIds]);
+	const [filter, setFilter] = useState("");
+	const query = filter.trim().toLowerCase();
+	const visibleSections = useMemo(
+		() => (query === "" ? sections : sections.filter((s) => sectionMatchesQuery(s, query))),
+		[sections, query],
+	);
+	// If the filter hides the active section, fall back to the first match so the
+	// pane always shows something that's still in the (filtered) nav.
+	const activeVisibleSection = useMemo(
+		() =>
+			visibleSections.some((s) => s.id === activeSection)
+				? activeSection
+				: (visibleSections[0]?.id ?? activeSection),
+		[activeSection, visibleSections],
+	);
+	// Master-detail: only the active section renders (null when nothing matches).
+	const shownSection = visibleSections.length > 0 ? activeVisibleSection : null;
 
-	const handlePreviousSection = useCallback(() => {
-		const idx = sectionIds.indexOf(activeSection);
-		setActiveSection(sectionIds[Math.max(idx - 1, 0)]);
-	}, [activeSection, sectionIds]);
+	const stepSection = useCallback(
+		(delta: 1 | -1) => {
+			const ids = visibleSections.map((s) => s.id);
+			if (ids.length === 0) return;
+			const idx = ids.indexOf(activeVisibleSection);
+			setActiveSection(ids[Math.min(Math.max(idx + delta, 0), ids.length - 1)]);
+		},
+		[visibleSections, activeVisibleSection],
+	);
+	const handleNextSection = useCallback(() => stepSection(1), [stepSection]);
+	const handlePreviousSection = useCallback(() => stepSection(-1), [stepSection]);
 
+	const { shortcuts } = useMergedConfig();
 	const hotkeys = useMemo(
 		() => [
-			{ ...SETTINGS_SHORTCUTS.navNext, handler: handleNextSection, allowInInput: false },
-			{ ...SETTINGS_SHORTCUTS.navPrev, handler: handlePreviousSection, allowInInput: false },
+			{ ...shortcuts.settings.navNext, handler: handleNextSection, allowInInput: false },
+			{ ...shortcuts.settings.navPrev, handler: handlePreviousSection, allowInInput: false },
 		],
-		[handleNextSection, handlePreviousSection],
+		[shortcuts.settings, handleNextSection, handlePreviousSection],
 	);
 
 	useHotkeys(hotkeys);
@@ -305,5 +325,10 @@ export function useSettingsPage({
 		sections,
 		activeSection,
 		selectSection,
+		filter,
+		setFilter,
+		visibleSections,
+		activeVisibleSection,
+		shownSection,
 	};
 }

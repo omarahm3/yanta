@@ -7,7 +7,7 @@
 import * as AssetService from "../../../bindings/yanta/internal/asset/service";
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10MB
-const CHUNK_SIZE = 256 * 1024; // 256KB chunks
+const CHUNK_SIZE = 2 * 1024 * 1024;
 
 export async function uploadFile(file: File, projectAlias: string): Promise<string> {
 	if (!projectAlias) {

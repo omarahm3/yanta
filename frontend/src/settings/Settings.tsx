@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { GranularErrorBoundary, Layout } from "@/app";
 import { ENABLE_PLUGINS } from "@/config/featureFlags";
 import {
@@ -20,7 +20,7 @@ import { DatabaseSection } from "./DatabaseSection";
 import { EditorSection } from "./EditorSection";
 import { GeneralSection } from "./GeneralSection";
 import { GitSyncSection } from "./GitSyncSection";
-import { sectionMatchesQuery, useSettingsPage } from "./hooks/useSettingsPage";
+import { useSettingsPage } from "./hooks/useSettingsPage";
 import { LoggingSection } from "./LoggingSection";
 import { McpSection } from "./McpSection";
 import { PluginsSection } from "./PluginsSection";
@@ -97,29 +97,14 @@ const SettingsComponent: React.FC<SettingsProps> = ({ onNavigate, onRegisterTogg
 		settingsKey,
 		setSettingsKey,
 		sidebarSections,
-		sections,
-		activeSection,
 		selectSection,
+		filter,
+		setFilter,
+		visibleSections,
+		activeVisibleSection,
+		shownSection,
 	} = useSettingsPage({ onNavigate, enablePluginsSection: ENABLE_PLUGINS });
 
-	const [filter, setFilter] = useState("");
-	const query = filter.trim().toLowerCase();
-	const visibleSections = useMemo(
-		() => (query === "" ? sections : sections.filter((s) => sectionMatchesQuery(s, query))),
-		[sections, query],
-	);
-	const visibleIds = useMemo(
-		() => new Set<string>(visibleSections.map((s) => s.id)),
-		[visibleSections],
-	);
-	// If the filter hides the active section, fall back to the first match so the
-	// pane always shows something that's still in the (filtered) nav.
-	const activeVisibleSection = useMemo(
-		() => (visibleIds.has(activeSection) ? activeSection : (visibleSections[0]?.id ?? activeSection)),
-		[activeSection, visibleSections, visibleIds],
-	);
-	// Master-detail: only the active section renders (null when nothing matches).
-	const shownSection = visibleSections.length > 0 ? activeVisibleSection : null;
 	const isVisible = useCallback((id: string) => shownSection === id, [shownSection]);
 
 	// Reset the pane to the top whenever the section changes.
@@ -216,17 +201,6 @@ const SettingsComponent: React.FC<SettingsProps> = ({ onNavigate, onRegisterTogg
 		[setOverrides, notifyError],
 	);
 
-	const handleLaunchAtStartupToggle = useCallback(
-		async (enabled: boolean) => {
-			try {
-				await setOverrides({ general: { launchAtStartup: enabled } });
-			} catch (err) {
-				notifyError(`Failed to save launch at startup setting: ${err}`);
-			}
-		},
-		[setOverrides, notifyError],
-	);
-
 	return (
 		<Layout
 			sidebarSections={sidebarSections}
@@ -296,11 +270,9 @@ const SettingsComponent: React.FC<SettingsProps> = ({ onNavigate, onRegisterTogg
 									keepInBackground={controller.keepInBackground}
 									startHidden={controller.startHidden}
 									linuxWindowMode={controller.linuxWindowMode}
-									launchAtStartup={overrides?.general?.launchAtStartup ?? false}
 									onKeepInBackgroundToggle={controller.handlers.handleKeepInBackgroundToggle}
 									onStartHiddenToggle={controller.handlers.handleStartHiddenToggle}
 									onLinuxWindowModeToggle={controller.handlers.handleLinuxWindowModeToggle}
-									onLaunchAtStartupToggle={handleLaunchAtStartupToggle}
 								/>
 							</div>
 

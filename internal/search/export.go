@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -48,23 +49,45 @@ func (s *Service) ExportIndex(ctx context.Context) ([]IndexDoc, error) {
 	logger.WithFields(logrus.Fields{
 		"documents": len(docs),
 		"notes":     len(notes),
-	}).Info("exported search index")
+	}).Debug("exported search index")
 
 	return out, nil
 }
 
-func (s *Service) exportDocuments(ctx context.Context) ([]IndexDoc, error) {
-	const q = `
+const exportDocumentsQuery = `
 SELECT f.path, d.title, f.headings, f.body, f.code, d.project_alias, d.updated_at,
        COALESCE((SELECT GROUP_CONCAT(dt.tag, ' ') FROM doc_tag dt WHERE dt.path = d.path), '') AS tags
   FROM fts_doc f
   JOIN doc d ON d.path = f.path
  WHERE d.deleted_at IS NULL`
 
-	rows, err := s.db.QueryContext(ctx, q)
+func (s *Service) exportDocuments(ctx context.Context) ([]IndexDoc, error) {
+	rows, err := s.db.QueryContext(ctx, exportDocumentsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("exporting documents for index: %w", err)
 	}
+	return scanDocRows(rows)
+}
+
+// ExportDocument returns the search index record for one live document, so the
+// frontend can update its in-memory index after a save without a full export.
+func (s *Service) ExportDocument(ctx context.Context, path string) (IndexDoc, error) {
+	rows, err := s.db.QueryContext(ctx, exportDocumentsQuery+`
+   AND f.rowid = (SELECT rid FROM fts_doc_rowid WHERE path = ?)`, path)
+	if err != nil {
+		return IndexDoc{}, fmt.Errorf("exporting document %q for index: %w", path, err)
+	}
+	docs, err := scanDocRows(rows)
+	if err != nil {
+		return IndexDoc{}, err
+	}
+	if len(docs) == 0 {
+		return IndexDoc{}, fmt.Errorf("document %q not in search index: %w", path, sql.ErrNoRows)
+	}
+	return docs[0], nil
+}
+
+func scanDocRows(rows *sql.Rows) ([]IndexDoc, error) {
 	defer rows.Close()
 
 	var out []IndexDoc

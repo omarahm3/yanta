@@ -7,13 +7,13 @@ import {
 	type PartialBlock,
 } from "@blocknote/core";
 import { useCreateBlockNote } from "@blocknote/react";
-import { System } from "@wailsio/runtime";
+import { Events, System } from "@wailsio/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { extractTitleFromBlocks } from "../../document/utils/documentUtils";
-import { useProjectContext } from "../../project";
 import { useNotification } from "../../shared/hooks";
 import { useAppearanceStore } from "../../shared/stores/appearance.store";
 import { useScale } from "../../shared/stores/scale.store";
+import { FILES_DROPPED_EVENT, nativeFileDropFromEvent } from "../../shared/types/Asset";
 import type { BlockNoteBlock } from "../../shared/types/Document";
 import { uploadFile } from "../../shared/utils/assetUpload";
 import {
@@ -42,6 +42,7 @@ import { useBlockNoteMenuPosition } from "./useBlockNoteMenuPosition";
 import { usePlainTextClipboard } from "./usePlainTextClipboard";
 
 export interface UseRichEditorInnerProps {
+	projectAlias: string;
 	blocks: PartialBlock[];
 	onChange?: (blocks: BlockNoteBlock[]) => void;
 	onTitleChange?: (title: string) => void;
@@ -52,6 +53,7 @@ export interface UseRichEditorInnerProps {
 }
 
 export function useRichEditorInner({
+	projectAlias,
 	blocks,
 	onChange,
 	onTitleChange,
@@ -60,7 +62,6 @@ export function useRichEditorInner({
 	autoFocus,
 	disablePluginContributions = false,
 }: UseRichEditorInnerProps) {
-	const { currentProject } = useProjectContext();
 	const { error: notifyError } = useNotification();
 	const { scale } = useScale();
 	const pluginExtensions = useEditorExtensions() as ExtensionFactoryInstance[];
@@ -92,11 +93,10 @@ export function useRichEditorInner({
 
 	const uploadFileFn = useCallback(
 		async (file: File) => {
-			const alias = currentProject?.alias ?? "";
-			if (!alias) throw new Error("No project selected");
-			return await uploadFile(file, alias);
+			if (!projectAlias) throw new Error("No project known for this document");
+			return await uploadFile(file, projectAlias);
 		},
-		[currentProject],
+		[projectAlias],
 	);
 
 	const schema = useMemo(
@@ -137,6 +137,7 @@ export function useRichEditorInner({
 			editor: {
 				class: "bn-editor",
 				"data-scale": "true",
+				"data-file-drop-target": "true",
 			},
 		},
 		extensions: [
@@ -177,7 +178,8 @@ export function useRichEditorInner({
 
 		const ensureImageAccept = async () => {
 			try {
-				const isLinuxPlatform = System.IsLinux();
+				const { OS } = await System.Environment();
+				const isLinuxPlatform = OS === "linux";
 				if (cancelled) return;
 
 				setIsLinux(isLinuxPlatform);
@@ -400,6 +402,35 @@ export function useRichEditorInner({
 
 		return unregister;
 	}, [editor, uploadFileFn, editable, isReady, isLinux]);
+
+	// macOS/Linux OS file drops arrive from Go (Windows drops reach BlockNote's
+	// own DOM handler); only the editor under the cursor takes them.
+	useEffect(() => {
+		if (!editor || !container || !editable) return;
+
+		return Events.On(FILES_DROPPED_EVENT, (event) => {
+			const drop = nativeFileDropFromEvent(event.data);
+			if (!container.contains(document.elementFromPoint(drop.x, drop.y))) return;
+			void (async () => {
+				for (const dropped of drop.files) {
+					try {
+						const blob = await (await fetch(dropped.dataURL)).blob();
+						const url = await uploadFileFn(new File([blob], dropped.name, { type: dropped.mime }));
+						if (!isEditorAlive(editor)) return;
+						editor.insertBlocks(
+							[{ type: "image", props: { url, name: dropped.name } }],
+							editor.getTextCursorPosition().block,
+							"after",
+						);
+					} catch (err) {
+						notifyError(
+							`Couldn't add ${dropped.name}: ${err instanceof Error ? err.message : String(err)}`,
+						);
+					}
+				}
+			})();
+		});
+	}, [editor, container, editable, uploadFileFn, notifyError]);
 
 	const containerRefCallback = useCallback((node: HTMLDivElement | null) => {
 		setContainer(node);

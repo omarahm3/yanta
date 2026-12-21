@@ -40,12 +40,14 @@ type EntryRestoredData struct {
 
 type EntryMovedData struct {
 	Path          string `json:"path,omitempty"`
+	NewPath       string `json:"newPath"`
 	FromProjectID string `json:"fromProjectId"`
 	ToProjectID   string `json:"toProjectId"`
 }
 
 type EntryExternalChangeData struct {
-	Path string `json:"path"`
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted,omitempty"`
 }
 
 type ProjectChangedData struct {
@@ -72,7 +74,9 @@ const (
 	AppReady            = "yanta/app/ready"
 	ToastEvent          = "yanta/ui/toast"
 	WindowHidden        = "yanta/window/hidden"         // payload: {reason}
+	ReindexProgress     = "reindex:progress"            // payload: {current, total, message}
 	ThemeChanged        = "yanta/app/theme"             // payload: {theme: "dark"|"light"|"system"}
+	FilesDropped        = "yanta/files-dropped"         // payload: {x, y, files: [{name, mime, dataURL}]}; macOS/Linux OS file drops
 	ProjectChanged      = "yanta/project/changed"       // payload: {id, op:'create|update|delete|restore'}
 	ProjectCreated      = "yanta/project/created"       // payload: {id, name, alias}
 	ProjectUpdated      = "yanta/project/updated"       // payload: {id, name, alias}
@@ -88,15 +92,15 @@ const (
 	EntryAccessed       = "yanta/entry/accessed"        // payload: {id, projectId, title}
 	EntryListAccessed   = "yanta/entry/list-accessed"   // payload: {projectId, count, limit, offset}
 	TagChanged          = "yanta/tag/changed"
-	TagCreated          = "yanta/tag/created"         // payload: {id, name}
-	TagUpdated          = "yanta/tag/updated"         // payload: {id, name}
-	TagDeleted          = "yanta/tag/deleted"         // payload: {id, name}
-	TagAccessed         = "yanta/tag/accessed"        // payload: {id, name}
-	TagListAccessed     = "yanta/tag/list-accessed"   // payload: {count, limit, offset}
-	DocumentTagsUpdated = "yanta/document/tags"       // payload: {path, tags}
-	SearchPerformed     = "yanta/search/performed"    // payload: {query, resultCount, duration}
-	EntryMoved          = "yanta/entry/moved"         // payload: {path, fromProjectId, toProjectId}
-	EntryCountChanged   = "yanta/project/entry-count"            // payload: {projectId, count}
-	VaultReindexed      = "yanta/vault/reindexed"                // payload: {reason}; vault content changed wholesale (sync pull / manual reindex)
-	EntryExternalChange = "yanta/entry/external-change"          // payload: {path}; file changed on disk outside the app
+	TagCreated          = "yanta/tag/created"           // payload: {id, name}
+	TagUpdated          = "yanta/tag/updated"           // payload: {id, name}
+	TagDeleted          = "yanta/tag/deleted"           // payload: {id, name}
+	TagAccessed         = "yanta/tag/accessed"          // payload: {id, name}
+	TagListAccessed     = "yanta/tag/list-accessed"     // payload: {count, limit, offset}
+	DocumentTagsUpdated = "yanta/document/tags"         // payload: {path, tags}
+	SearchPerformed     = "yanta/search/performed"      // payload: {query, resultCount, duration}
+	EntryMoved          = "yanta/entry/moved"           // payload: {path, newPath, fromProjectId, toProjectId}
+	EntryCountChanged   = "yanta/project/entry-count"   // payload: {projectId, count}
+	VaultReindexed      = "yanta/vault/reindexed"       // payload: {reason}; vault content changed wholesale (sync pull / manual reindex)
+	EntryExternalChange = "yanta/entry/external-change" // payload: {path, deleted?}; file changed or was deleted on disk outside the app
 )

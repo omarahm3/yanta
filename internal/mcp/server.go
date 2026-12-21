@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+
+	"yanta/internal/logger"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -25,8 +28,23 @@ type Server struct {
 func NewServer(v Vault, version string) *Server {
 	s := &Server{vault: v}
 	s.srv = mcp.NewServer(&mcp.Implementation{Name: "yanta", Version: version}, nil)
+	s.srv.AddReceivingMiddleware(recoverPanics)
 	s.register()
 	return s
+}
+
+// recoverPanics turns a handler panic into an error: go-sdk runs handlers in a
+// bare goroutine, so an unrecovered panic would crash the whole app.
+func recoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.WithField("method", method).Errorf("mcp handler panic: %v", r)
+				err = fmt.Errorf("internal error handling %s", method)
+			}
+		}()
+		return next(ctx, method, req)
+	}
 }
 
 // StreamableHandler returns the raw (unauthenticated) MCP HTTP handler. Callers
@@ -55,6 +73,13 @@ func withBodyLimit(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func canonicalAlias(a string) string {
+	if a == "" {
+		return ""
+	}
+	return "@" + strings.TrimPrefix(a, "@")
 }
 
 func text(msg string) *mcp.CallToolResult {
@@ -99,12 +124,12 @@ func (s *Server) register() {
 
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name:        "create_document",
-		Description: "Create a new document in an existing project. The body is provided as Markdown and converted to Yanta's block format.",
+		Description: "Create a new document in an existing project. The body is provided as Markdown and converted to Yanta's block format. The document's first block is a level-1 heading holding the title; it is set from title, so do not repeat the title in markdown.",
 	}, s.handleCreateDocument)
 
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name:        "update_document",
-		Description: "Update an existing document. Only the provided fields change; the body, when given, replaces the existing content.",
+		Description: "Update an existing document. Only the provided fields change; the body, when given, replaces the existing content. The document's first block is a level-1 heading holding the title: title sets it, and without title a leading '# ' heading in markdown becomes the new title.",
 	}, s.handleUpdateDocument)
 
 	mcp.AddTool(s.srv, &mcp.Tool{
@@ -114,7 +139,7 @@ func (s *Server) register() {
 
 	mcp.AddTool(s.srv, &mcp.Tool{
 		Name:        "delete_document",
-		Description: "Delete a document. By default this is a recoverable soft-delete; set hard=true to delete permanently.",
+		Description: "Delete a document. By default this is a recoverable soft-delete; hard=true deletes permanently, but only when the user has set [mcp] allow_hard_delete = true in Yanta's config.toml, and errors otherwise.",
 	}, s.handleDeleteDocument)
 
 	mcp.AddTool(s.srv, &mcp.Tool{
@@ -179,7 +204,7 @@ func (s *Server) handleListProjects(ctx context.Context, _ *mcp.CallToolRequest,
 }
 
 type listDocumentsArgs struct {
-	ProjectAlias    string `json:"project_alias" jsonschema:"Project alias, without the leading @ (e.g. 'work')."`
+	ProjectAlias    string `json:"project_alias" jsonschema:"Project alias as returned by list_projects (e.g. '@work'); the leading @ is optional."`
 	IncludeArchived bool   `json:"include_archived,omitempty"`
 	Limit           int    `json:"limit,omitempty" jsonschema:"Maximum results (default 50)."`
 	Offset          int    `json:"offset,omitempty"`
@@ -200,7 +225,7 @@ func (s *Server) handleListDocuments(ctx context.Context, _ *mcp.CallToolRequest
 	if offset < 0 {
 		offset = 0
 	}
-	docs, err := s.vault.ListDocuments(ctx, a.ProjectAlias, a.IncludeArchived, limit, offset)
+	docs, err := s.vault.ListDocuments(ctx, canonicalAlias(a.ProjectAlias), a.IncludeArchived, limit, offset)
 	if err != nil {
 		return nil, listDocumentsResult{}, err
 	}
@@ -223,7 +248,7 @@ func (s *Server) handleGetDocument(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 type readJournalArgs struct {
-	ProjectAlias string `json:"project_alias"`
+	ProjectAlias string `json:"project_alias" jsonschema:"Project alias as returned by list_projects (e.g. '@work'); the leading @ is optional."`
 	Date         string `json:"date,omitempty" jsonschema:"Day as YYYY-MM-DD. Defaults to today."`
 }
 type readJournalResult struct {
@@ -234,7 +259,7 @@ func (s *Server) handleReadJournal(ctx context.Context, _ *mcp.CallToolRequest, 
 	if a.ProjectAlias == "" {
 		return nil, readJournalResult{}, fmt.Errorf("project_alias is required")
 	}
-	entries, err := s.vault.ReadJournal(ctx, a.ProjectAlias, a.Date)
+	entries, err := s.vault.ReadJournal(ctx, canonicalAlias(a.ProjectAlias), a.Date)
 	if err != nil {
 		return nil, readJournalResult{}, err
 	}
@@ -242,14 +267,14 @@ func (s *Server) handleReadJournal(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 type listJournalDatesArgs struct {
-	ProjectAlias string `json:"project_alias,omitempty" jsonschema:"Restrict to one project. Empty = all projects."`
+	ProjectAlias string `json:"project_alias,omitempty" jsonschema:"Restrict to one project, by alias as returned by list_projects (e.g. '@work'; the leading @ is optional). Empty = all projects."`
 }
 type listJournalDatesResult struct {
 	Dates []string `json:"dates"`
 }
 
 func (s *Server) handleListJournalDates(ctx context.Context, _ *mcp.CallToolRequest, a listJournalDatesArgs) (*mcp.CallToolResult, listJournalDatesResult, error) {
-	dates, err := s.vault.ListJournalDates(ctx, a.ProjectAlias)
+	dates, err := s.vault.ListJournalDates(ctx, canonicalAlias(a.ProjectAlias))
 	if err != nil {
 		return nil, listJournalDatesResult{}, err
 	}
@@ -272,9 +297,9 @@ func (s *Server) handleListTags(ctx context.Context, _ *mcp.CallToolRequest, _ n
 // --- write handlers ---
 
 type createDocumentArgs struct {
-	ProjectAlias string   `json:"project_alias" jsonschema:"Alias of an existing project (without @)."`
-	Title        string   `json:"title" jsonschema:"Document title (1-512 chars, no newlines)."`
-	Markdown     string   `json:"markdown,omitempty" jsonschema:"Document body as Markdown."`
+	ProjectAlias string   `json:"project_alias" jsonschema:"Project alias as returned by list_projects (e.g. '@work'); the leading @ is optional."`
+	Title        string   `json:"title" jsonschema:"Document title (1-512 chars, no newlines). Stored as the body's leading level-1 heading."`
+	Markdown     string   `json:"markdown,omitempty" jsonschema:"Document body as Markdown, without the title heading (a leading '# ' heading is replaced by title)."`
 	Tags         []string `json:"tags,omitempty"`
 }
 type documentRef struct {
@@ -286,7 +311,7 @@ func (s *Server) handleCreateDocument(ctx context.Context, _ *mcp.CallToolReques
 	if a.ProjectAlias == "" || a.Title == "" {
 		return nil, documentRef{}, fmt.Errorf("project_alias and title are required")
 	}
-	path, err := s.vault.CreateDocument(ctx, a.ProjectAlias, a.Title, a.Markdown, a.Tags)
+	path, err := s.vault.CreateDocument(ctx, canonicalAlias(a.ProjectAlias), a.Title, a.Markdown, a.Tags)
 	if err != nil {
 		return nil, documentRef{}, err
 	}
@@ -295,8 +320,8 @@ func (s *Server) handleCreateDocument(ctx context.Context, _ *mcp.CallToolReques
 
 type updateDocumentArgs struct {
 	Path     string    `json:"path"`
-	Title    *string   `json:"title,omitempty" jsonschema:"New title. Omit to leave unchanged."`
-	Markdown *string   `json:"markdown,omitempty" jsonschema:"New body as Markdown, replacing the existing content. Omit to leave unchanged."`
+	Title    *string   `json:"title,omitempty" jsonschema:"New title; also rewrites the body's leading level-1 heading. Omit to keep the title, or to take it from a leading '# ' heading in markdown."`
+	Markdown *string   `json:"markdown,omitempty" jsonschema:"New body as Markdown, replacing the existing content. A leading '# ' heading becomes the title when title is omitted; otherwise the title heading is added. Omit to leave unchanged."`
 	Tags     *[]string `json:"tags,omitempty" jsonschema:"New complete tag set, replacing the existing tags. Omit to leave unchanged."`
 }
 
@@ -315,22 +340,23 @@ func (s *Server) handleUpdateDocument(ctx context.Context, _ *mcp.CallToolReques
 
 type moveDocumentArgs struct {
 	Path          string `json:"path"`
-	TargetProject string `json:"target_project" jsonschema:"Alias of the destination project (without @)."`
+	TargetProject string `json:"target_project" jsonschema:"Destination project alias as returned by list_projects (e.g. '@work'); the leading @ is optional."`
 }
 
 func (s *Server) handleMoveDocument(ctx context.Context, _ *mcp.CallToolRequest, a moveDocumentArgs) (*mcp.CallToolResult, opResult, error) {
 	if a.Path == "" || a.TargetProject == "" {
 		return nil, opResult{}, fmt.Errorf("path and target_project are required")
 	}
-	if err := s.vault.MoveDocument(ctx, a.Path, a.TargetProject); err != nil {
+	newPath, err := s.vault.MoveDocument(ctx, a.Path, canonicalAlias(a.TargetProject))
+	if err != nil {
 		return nil, opResult{}, err
 	}
-	return text("Moved " + a.Path + " to @" + a.TargetProject), opResult{OK: true, Message: "moved"}, nil
+	return text("Moved " + a.Path + " to " + newPath), opResult{OK: true, Message: newPath}, nil
 }
 
 type deleteDocumentArgs struct {
 	Path string `json:"path"`
-	Hard bool   `json:"hard,omitempty" jsonschema:"If true, permanently delete the file and record. If false (default), soft-delete (recoverable)."`
+	Hard bool   `json:"hard,omitempty" jsonschema:"If true, permanently delete the file and record; requires [mcp] allow_hard_delete = true in Yanta's config.toml and errors otherwise. If false (default), soft-delete (recoverable)."`
 }
 
 func (s *Server) handleDeleteDocument(ctx context.Context, _ *mcp.CallToolRequest, a deleteDocumentArgs) (*mcp.CallToolResult, opResult, error) {
@@ -348,7 +374,7 @@ func (s *Server) handleDeleteDocument(ctx context.Context, _ *mcp.CallToolReques
 }
 
 type appendJournalArgs struct {
-	ProjectAlias string   `json:"project_alias"`
+	ProjectAlias string   `json:"project_alias" jsonschema:"Project alias as returned by list_projects (e.g. '@work'); the leading @ is optional."`
 	Content      string   `json:"content" jsonschema:"Entry text (plain text, max 10000 chars)."`
 	Tags         []string `json:"tags,omitempty"`
 	Date         string   `json:"date,omitempty" jsonschema:"Backdate the entry to YYYY-MM-DD. Defaults to today."`
@@ -358,7 +384,7 @@ func (s *Server) handleAppendJournal(ctx context.Context, _ *mcp.CallToolRequest
 	if a.ProjectAlias == "" || a.Content == "" {
 		return nil, JournalEntryInfo{}, fmt.Errorf("project_alias and content are required")
 	}
-	entry, err := s.vault.AppendJournal(ctx, a.ProjectAlias, a.Content, a.Tags, a.Date)
+	entry, err := s.vault.AppendJournal(ctx, canonicalAlias(a.ProjectAlias), a.Content, a.Tags, a.Date)
 	if err != nil {
 		return nil, JournalEntryInfo{}, err
 	}

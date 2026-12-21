@@ -6,12 +6,15 @@ import { useDocumentEscapeHandling } from "../useDocumentEscapeHandling";
 
 function createMockEditor(focused: boolean) {
 	const blurFn = vi.fn();
+	const focusFn = vi.fn();
 	return {
 		editor: {
 			isFocused: () => focused,
+			focus: focusFn,
 			domElement: { blur: blurFn },
 		},
 		blurFn,
+		focusFn,
 	};
 }
 
@@ -21,13 +24,36 @@ function toEditorRef(
 	return { current: editor as unknown as BlockNoteEditor };
 }
 
+const findClosed = { isFindOpen: false, onCloseFind: () => {} };
+
 describe("useDocumentEscapeHandling", () => {
+	it("closes find instead of navigating back when find is open", () => {
+		const { editor, focusFn } = createMockEditor(false);
+		const editorRef = toEditorRef(editor);
+		const onNavigateBack = vi.fn();
+		const onCloseFind = vi.fn();
+
+		const { result } = renderHook(() =>
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, isFindOpen: true, onCloseFind }),
+		);
+
+		const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+		result.current.handleEscape(event);
+
+		expect(onCloseFind).toHaveBeenCalledTimes(1);
+		expect(focusFn).toHaveBeenCalledTimes(1);
+		expect(onNavigateBack).not.toHaveBeenCalled();
+		expect(event.defaultPrevented).toBe(true);
+	});
+
 	it("blurs focused editor on escape (does not navigate back)", () => {
 		const { editor, blurFn } = createMockEditor(true);
 		const editorRef = toEditorRef(editor);
 		const onNavigateBack = vi.fn();
 
-		const { result } = renderHook(() => useDocumentEscapeHandling({ editorRef, onNavigateBack }));
+		const { result } = renderHook(() =>
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, ...findClosed }),
+		);
 
 		const event = new KeyboardEvent("keydown", { key: "Escape" });
 		result.current.handleEscape(event);
@@ -41,7 +67,9 @@ describe("useDocumentEscapeHandling", () => {
 		const editorRef = toEditorRef(editor);
 		const onNavigateBack = vi.fn();
 
-		const { result } = renderHook(() => useDocumentEscapeHandling({ editorRef, onNavigateBack }));
+		const { result } = renderHook(() =>
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, ...findClosed }),
+		);
 
 		const event = new KeyboardEvent("keydown", { key: "Escape" });
 		result.current.handleEscape(event);
@@ -55,7 +83,7 @@ describe("useDocumentEscapeHandling", () => {
 		const onNavigateBack = vi.fn();
 
 		const { result } = renderHook(() =>
-			useDocumentEscapeHandling({ editorRef, onNavigateBack, isActivePane: false }),
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, isActivePane: false, ...findClosed }),
 		);
 
 		const event = new KeyboardEvent("keydown", { key: "Escape" });
@@ -70,7 +98,7 @@ describe("useDocumentEscapeHandling", () => {
 		const onNavigateBack = vi.fn();
 
 		const { result } = renderHook(() =>
-			useDocumentEscapeHandling({ editorRef, onNavigateBack, isActivePane: false }),
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, isActivePane: false, ...findClosed }),
 		);
 
 		const event = new KeyboardEvent("keydown", { key: "Escape" });
@@ -85,7 +113,9 @@ describe("useDocumentEscapeHandling", () => {
 		const editorRef = toEditorRef(editor);
 		const onNavigateBack = vi.fn();
 
-		const { result } = renderHook(() => useDocumentEscapeHandling({ editorRef, onNavigateBack }));
+		const { result } = renderHook(() =>
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, ...findClosed }),
+		);
 
 		const event = new KeyboardEvent("keydown", { key: "c", ctrlKey: true });
 		result.current.handleUnfocus(event);
@@ -98,7 +128,9 @@ describe("useDocumentEscapeHandling", () => {
 		const editorRef = { current: null };
 		const onNavigateBack = vi.fn();
 
-		const { result } = renderHook(() => useDocumentEscapeHandling({ editorRef, onNavigateBack }));
+		const { result } = renderHook(() =>
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, ...findClosed }),
+		);
 
 		const event = new KeyboardEvent("keydown", { key: "Escape" });
 		result.current.handleEscape(event);
@@ -111,7 +143,7 @@ describe("useDocumentEscapeHandling", () => {
 		const onNavigateBack = vi.fn();
 
 		const { result } = renderHook(() =>
-			useDocumentEscapeHandling({ editorRef, onNavigateBack, isActivePane: false }),
+			useDocumentEscapeHandling({ editorRef, onNavigateBack, isActivePane: false, ...findClosed }),
 		);
 
 		const event = new KeyboardEvent("keydown", { key: "Escape" });

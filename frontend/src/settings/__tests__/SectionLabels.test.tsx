@@ -1,6 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getShortcutsForSettingsFromMerged } from "@/config/shortcuts";
+import { getMergedConfig, usePreferencesStore } from "@/shared/stores/preferences.store";
+import { useHotkeys } from "../../hotkeys";
 import { useSettingsPage } from "../hooks/useSettingsPage";
 
 vi.mock("../../help", () => ({
@@ -154,5 +157,69 @@ describe("Settings section labels (MRG-392)", () => {
 		expect(diag).toBeDefined();
 		expect(diag!.label).toBe("Diagnostics");
 		expect(diag!.keywords).toMatch(/log|debug|diagnostics/);
+	});
+});
+
+type SettingsPageResult = ReturnType<typeof useSettingsPage>;
+let pageResult: SettingsPageResult | null = null;
+
+const PageProbe: React.FC = () => {
+	pageResult = useSettingsPage({});
+	return null;
+};
+
+const lastHotkey = (description: string) => {
+	const calls = vi.mocked(useHotkeys).mock.calls;
+	const hotkeys = calls[calls.length - 1][0];
+	const hotkey = hotkeys.find((h) => h.description === description);
+	if (!hotkey) throw new Error(`hotkey "${description}" not registered`);
+	return hotkey;
+};
+
+describe("Settings j/k with an active filter", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		pageResult = null;
+	});
+
+	it("steps to the next visible section, skipping hidden ones", () => {
+		render(<PageProbe />);
+		act(() => pageResult?.setFilter("restore"));
+		expect(pageResult?.visibleSections.map((s) => s.id)).toEqual(["shortcuts", "backup"]);
+		expect(pageResult?.shownSection).toBe("shortcuts");
+
+		act(() => {
+			lastHotkey("Next section").handler(new KeyboardEvent("keydown", { key: "j" }));
+		});
+		expect(pageResult?.shownSection).toBe("backup");
+
+		act(() => {
+			lastHotkey("Previous section").handler(new KeyboardEvent("keydown", { key: "k" }));
+		});
+		expect(pageResult?.shownSection).toBe("shortcuts");
+	});
+});
+
+describe("Settings shortcut overrides", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		usePreferencesStore.setState({ overrides: null, isLoading: false });
+	});
+
+	it("registers the user's overridden navNext key", () => {
+		usePreferencesStore.setState({
+			overrides: { shortcuts: { settings: { navNext: "n" } } },
+			isLoading: false,
+		});
+		render(<PageProbe />);
+		expect(lastHotkey("Next section").key).toBe("n");
+	});
+
+	it("hides shortcuts that cannot be rebound from the settings list", () => {
+		const ids = getShortcutsForSettingsFromMerged(getMergedConfig().shortcuts).map((s) => s.id);
+		expect(ids.filter((id) => id.startsWith("commandLine."))).toEqual([]);
+		expect(ids).not.toContain("pane.focusMode");
+		expect(ids).not.toContain("search.toResults");
+		expect(ids).toContain("search.navigateDown");
 	});
 });

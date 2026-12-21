@@ -3,11 +3,17 @@ package document
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"yanta/internal/asset"
 	"yanta/internal/events"
+	"yanta/internal/git"
 	"yanta/internal/logger"
 	"yanta/internal/project"
 	"yanta/internal/testutil"
@@ -50,22 +56,30 @@ func (m *mockProjectCache) GetByAlias(ctx context.Context, alias string) (*proje
 }
 
 func (m *mockIndexer) IndexDocument(ctx context.Context, docPath string) error {
-	m.indexedPaths = append(m.indexedPaths, docPath)
-
 	file, err := m.fm.ReadFile(docPath)
 	if err != nil {
 		return err
 	}
+	return m.IndexDocumentFile(ctx, docPath, file)
+}
+
+func (m *mockIndexer) IndexDocumentFile(ctx context.Context, docPath string, file *DocumentFile) error {
+	m.indexedPaths = append(m.indexedPaths, docPath)
+
+	created := file.Meta.Created.UTC().Format(TimestampLayout)
+	updated := file.Meta.Updated.UTC().Format(TimestampLayout)
 
 	existing, err := m.store.GetByPath(ctx, docPath)
 	if err != nil {
-		doc := New(docPath, file.Meta.Project, file.Meta.Title)
+		doc := New(docPath, file.Meta.Project, file.Meta.Title, WithTimestamps(created, updated, ""))
 		_, err = m.store.Create(ctx, doc)
 		return err
 	}
 
 	existing.Title = file.Meta.Title
 	existing.ProjectAlias = file.Meta.Project
+	existing.CreatedAt = created
+	existing.UpdatedAt = updated
 	_, err = m.store.Update(ctx, existing)
 	return err
 }
@@ -120,7 +134,7 @@ func setupServiceTest(t *testing.T) (*Service, *vault.Vault, func()) {
 		},
 	}
 
-	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cleanup := func() {
 		// Close logger to prevent file handle leak
@@ -162,6 +176,37 @@ func TestService_Save_Create(t *testing.T) {
 	assert.Equal(t, "Test Document", doc.Title)
 	assert.Equal(t, "@test", doc.ProjectAlias)
 	assert.Len(t, doc.Tags, 2)
+}
+
+func TestService_Save_RecreateDeletedDocument(t *testing.T) {
+	service, v, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	docPath, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "Original"})
+	require.NoError(t, err)
+
+	_, err = service.Save(ctx, SaveRequest{Path: docPath, ProjectAlias: "@test", Title: "Recreated", Recreate: true})
+	require.Error(t, err, "recreate must refuse to overwrite an existing file")
+
+	absPath, err := v.DocumentPath(docPath)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(absPath))
+
+	_, err = service.Save(ctx, SaveRequest{Path: "projects/@other/doc-other-abc.json", ProjectAlias: "@test", Title: "Elsewhere", Recreate: true})
+	require.Error(t, err, "recreate must stay inside the request's project")
+
+	gotPath, err := service.Save(ctx, SaveRequest{Path: docPath, ProjectAlias: "@test", Title: "Recreated", Recreate: true})
+	require.NoError(t, err)
+	assert.Equal(t, docPath, gotPath)
+
+	file, err := NewFileReader(v).ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Equal(t, "Recreated", file.Meta.Title)
+
+	doc, err := service.Get(ctx, docPath)
+	require.NoError(t, err)
+	assert.Equal(t, "Recreated", doc.Title)
 }
 
 func TestService_Save_NilBlocks(t *testing.T) {
@@ -372,6 +417,37 @@ func TestService_Save_Update(t *testing.T) {
 	require.NoError(t, err, "Get() failed")
 	assert.Equal(t, "Updated Title", doc.Title)
 	assert.Contains(t, doc.Tags, "updated")
+}
+
+func TestService_Save_RejectsProjectMismatch(t *testing.T) {
+	service, _, cleanup := setupServiceTestWithTwoProjects(t)
+	defer cleanup()
+
+	path, err := service.Save(context.Background(), SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Original Title",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err, "Create failed")
+
+	_, err = service.Save(context.Background(), SaveRequest{
+		Path:         path,
+		ProjectAlias: "@other",
+		Title:        "Restamped Title",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not match document project")
+
+	doc, err := service.Get(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "Original Title", doc.Title)
+	assert.Equal(t, "@test", doc.ProjectAlias)
+
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "@test", file.Meta.Project)
+	assert.Equal(t, "Original Title", file.Meta.Title)
 }
 
 func TestService_Save_EmptyProjectAlias(t *testing.T) {
@@ -732,6 +808,10 @@ func TestService_ListByProject_Pagination(t *testing.T) {
 	page3, err := service.ListByProject(context.Background(), "@test", false, 2, 4)
 	require.NoError(t, err)
 	assert.Len(t, page3, 1)
+
+	rest, err := service.ListByProject(context.Background(), "@test", false, math.MaxInt, 1)
+	require.NoError(t, err)
+	assert.Len(t, rest, 4, "a huge limit must return the remaining documents, not overflow")
 }
 
 func TestService_ListByProject_EmptyAlias(t *testing.T) {
@@ -1051,7 +1131,7 @@ func setupServiceTestWithTwoProjects(t *testing.T) (*Service, *vault.Vault, func
 		},
 	}
 
-	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus())
+	service := NewService(database, docStore, v, idx, projectCache, events.NewEventBus(), nil, git.NewOperationLock())
 
 	cleanup := func() {
 		logger.Close()
@@ -1062,7 +1142,7 @@ func setupServiceTestWithTwoProjects(t *testing.T) (*Service, *vault.Vault, func
 }
 
 func TestService_MoveToProject_Success(t *testing.T) {
-	service, _, cleanup := setupServiceTestWithTwoProjects(t)
+	service, v, cleanup := setupServiceTestWithTwoProjects(t)
 	defer cleanup()
 
 	req := SaveRequest{
@@ -1074,16 +1154,121 @@ func TestService_MoveToProject_Success(t *testing.T) {
 	docPath, err := service.Save(context.Background(), req)
 	require.NoError(t, err)
 
-	err = service.MoveToProject(context.Background(), docPath, "@other")
+	newPath, err := service.MoveToProject(context.Background(), docPath, "@other")
 	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(newPath, "projects/@other/"), "moved doc should live under the target project: %s", newPath)
 
-	// Verify DB record updated
-	doc, err := service.Get(context.Background(), docPath)
+	oldExists, err := service.fm.FileExists(docPath)
+	require.NoError(t, err)
+	assert.False(t, oldExists, "old file should be removed")
+	newExists, err := service.fm.FileExists(newPath)
+	require.NoError(t, err)
+	assert.True(t, newExists, "new file should exist")
+
+	doc, err := service.Get(context.Background(), newPath)
 	require.NoError(t, err)
 	assert.Equal(t, "@other", doc.ProjectAlias, "DB project_alias should be updated")
-
-	// Verify file meta updated
 	assert.Equal(t, "@other", doc.File.Meta.Project, "file meta.project should be updated")
+
+	_, err = service.Get(context.Background(), docPath)
+	assert.Error(t, err, "old path should no longer resolve")
+
+	require.NoError(t, os.RemoveAll(v.ProjectPath("@test")))
+	_, err = service.Get(context.Background(), newPath)
+	assert.NoError(t, err, "deleting the source project dir must not delete the moved doc")
+}
+
+func TestService_MoveToProject_CopiesAndRewritesAssets(t *testing.T) {
+	service, v, cleanup := setupServiceTestWithTwoProjects(t)
+	defer cleanup()
+
+	info, err := asset.WriteAsset(v, "@test", []byte("fake image bytes"), ".png")
+	require.NoError(t, err)
+	sourceRef := "/assets/@test/" + info.Hash + info.Ext
+
+	docPath, err := service.Save(context.Background(), SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "With Image",
+		Blocks: []BlockNoteBlock{{
+			ID:   "outer",
+			Type: "paragraph",
+			Children: []BlockNoteBlock{{
+				ID:    "img",
+				Type:  "image",
+				Props: map[string]any{"url": sourceRef},
+			}},
+		}},
+	})
+	require.NoError(t, err)
+
+	newPath, err := service.MoveToProject(context.Background(), docPath, "@other")
+	require.NoError(t, err)
+
+	require.NoError(t, os.RemoveAll(v.ProjectPath("@test")))
+
+	file, err := service.fm.ReadFile(newPath)
+	require.NoError(t, err)
+	assert.Equal(t, "/assets/@other/"+info.Hash+info.Ext, file.Blocks[0].Children[0].Props["url"])
+	data, err := asset.ReadAsset(v, "@other", info.Hash, info.Ext)
+	require.NoError(t, err, "asset should be copied into the target project")
+	assert.Equal(t, []byte("fake image bytes"), data)
+}
+
+func TestService_MoveToProject_CopiesCanvasAssets(t *testing.T) {
+	service, v, cleanup := setupServiceTestWithTwoProjects(t)
+	defer cleanup()
+
+	info, err := asset.WriteAsset(v, "@test", []byte("canvas image"), ".png")
+	require.NoError(t, err)
+
+	docPath, err := service.Save(context.Background(), SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Canvas",
+		Kind:         DocumentKindCanvas,
+		Scene:        json.RawMessage(`{"elements":[]}`),
+		Assets:       map[string]string{"file1": "/assets/@test/" + info.Hash + info.Ext},
+	})
+	require.NoError(t, err)
+
+	newPath, err := service.MoveToProject(context.Background(), docPath, "@other")
+	require.NoError(t, err)
+
+	file, err := service.fm.ReadFile(newPath)
+	require.NoError(t, err)
+	assert.Equal(t, "/assets/@other/"+info.Hash+info.Ext, file.Assets["file1"])
+	exists, err := asset.AssetExists(v, "@other", info.Hash, info.Ext)
+	require.NoError(t, err)
+	assert.True(t, exists)
+}
+
+type recordingWatcher struct {
+	hashes map[string]string
+}
+
+func (r *recordingWatcher) NoteAppWrite(relPath, contentHash string) {
+	r.hashes[relPath] = contentHash
+}
+
+func TestService_MoveToProject_NotesAppWrite(t *testing.T) {
+	service, _, cleanup := setupServiceTestWithTwoProjects(t)
+	defer cleanup()
+
+	docPath, err := service.Save(context.Background(), SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Watched",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	rec := &recordingWatcher{hashes: map[string]string{}}
+	service.watcher = rec
+
+	newPath, err := service.MoveToProject(context.Background(), docPath, "@other")
+	require.NoError(t, err)
+
+	hash, err := service.GetDocumentHash(context.Background(), newPath)
+	require.NoError(t, err)
+	assert.Equal(t, hash, rec.hashes[newPath], "move write must be reported to the watcher")
 }
 
 func TestService_MoveToProject_SameProject(t *testing.T) {
@@ -1098,7 +1283,7 @@ func TestService_MoveToProject_SameProject(t *testing.T) {
 	docPath, err := service.Save(context.Background(), req)
 	require.NoError(t, err)
 
-	err = service.MoveToProject(context.Background(), docPath, "@test")
+	_, err = service.MoveToProject(context.Background(), docPath, "@test")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "already in the target project")
 }
@@ -1107,7 +1292,7 @@ func TestService_MoveToProject_InvalidPath(t *testing.T) {
 	service, _, cleanup := setupServiceTestWithTwoProjects(t)
 	defer cleanup()
 
-	err := service.MoveToProject(context.Background(), "", "@other")
+	_, err := service.MoveToProject(context.Background(), "", "@other")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "path is required")
 }
@@ -1116,7 +1301,7 @@ func TestService_MoveToProject_InvalidAlias(t *testing.T) {
 	service, _, cleanup := setupServiceTestWithTwoProjects(t)
 	defer cleanup()
 
-	err := service.MoveToProject(context.Background(), "projects/@test/doc-abc.json", "bad-alias")
+	_, err := service.MoveToProject(context.Background(), "projects/@test/doc-abc.json", "bad-alias")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid target alias")
 }
@@ -1133,7 +1318,7 @@ func TestService_MoveToProject_NonexistentProject(t *testing.T) {
 	docPath, err := service.Save(context.Background(), req)
 	require.NoError(t, err)
 
-	err = service.MoveToProject(context.Background(), docPath, "@nonexistent")
+	_, err = service.MoveToProject(context.Background(), docPath, "@nonexistent")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "target project not found")
 }
@@ -1142,6 +1327,247 @@ func TestService_MoveToProject_NonexistentDocument(t *testing.T) {
 	service, _, cleanup := setupServiceTestWithTwoProjects(t)
 	defer cleanup()
 
-	err := service.MoveToProject(context.Background(), "projects/@test/doc-doesnotexist.json", "@other")
+	_, err := service.MoveToProject(context.Background(), "projects/@test/doc-doesnotexist.json", "@other")
 	assert.Error(t, err)
+}
+
+func TestService_HardDelete_ArchivedDocument(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	path, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "Archived", Blocks: []BlockNoteBlock{}})
+	require.NoError(t, err)
+	require.NoError(t, service.SoftDelete(ctx, path))
+
+	require.NoError(t, service.HardDelete(ctx, path))
+
+	exists, err := service.fm.FileExists(path)
+	require.NoError(t, err)
+	assert.False(t, exists, "archived file should be deleted")
+	_, err = service.store.GetByPathIncludingDeleted(ctx, path)
+	assert.Error(t, err, "archived row should be deleted")
+}
+
+func TestService_HardDeleteBatch_FileDeleteFailureKeepsRow(t *testing.T) {
+	service, v, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	path1, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "One", Blocks: []BlockNoteBlock{}})
+	require.NoError(t, err)
+	path2, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "Two", Blocks: []BlockNoteBlock{}})
+	require.NoError(t, err)
+
+	undeletable, err := v.DocumentPath(path1)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(undeletable))
+	require.NoError(t, os.MkdirAll(filepath.Join(undeletable, "child"), 0o755))
+
+	err = service.HardDeleteBatch(ctx, []string{path1, path2})
+	require.Error(t, err, "a file that cannot be removed must fail the batch")
+
+	_, err = service.store.GetByPathIncludingDeleted(ctx, path1)
+	assert.NoError(t, err, "row must survive a failed batch")
+	_, err = service.store.GetByPathIncludingDeleted(ctx, path2)
+	assert.NoError(t, err, "row must survive a failed batch")
+}
+
+func TestService_HardDeleteBatch_LaterFileFailureKeepsEarlierFiles(t *testing.T) {
+	service, v, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	var paths []string
+	contents := map[string][]byte{}
+	for _, title := range []string{"One", "Two", "Three"} {
+		path, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: title, Blocks: []BlockNoteBlock{}})
+		require.NoError(t, err)
+		abs, err := v.DocumentPath(path)
+		require.NoError(t, err)
+		data, err := os.ReadFile(abs)
+		require.NoError(t, err)
+		contents[path] = data
+		paths = append(paths, path)
+	}
+
+	abs2, err := v.DocumentPath(paths[1])
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(abs2))
+	require.NoError(t, os.MkdirAll(filepath.Join(abs2, "child"), 0o755))
+
+	err = service.HardDeleteBatch(ctx, paths)
+	require.Error(t, err, "an undeletable file must fail the batch")
+
+	for _, path := range paths {
+		_, err := service.store.GetByPathIncludingDeleted(ctx, path)
+		assert.NoError(t, err, "row %s must survive a failed batch", path)
+	}
+	for _, path := range []string{paths[0], paths[2]} {
+		abs, err := v.DocumentPath(path)
+		require.NoError(t, err)
+		data, err := os.ReadFile(abs)
+		require.NoError(t, err, "file %s must survive a failed batch", path)
+		assert.Equal(t, contents[path], data)
+	}
+}
+
+func TestService_Restore_ActiveDocumentErrors(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	path, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "Active", Blocks: []BlockNoteBlock{}})
+	require.NoError(t, err)
+
+	err = service.Restore(ctx, path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not deleted")
+}
+
+func TestService_ListByProject_ZeroLimitReturnsAllWithTags(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	var taggedPath string
+	for i := range 60 {
+		path, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: fmt.Sprintf("Doc %d", i), Blocks: []BlockNoteBlock{}})
+		require.NoError(t, err)
+		if i == 0 {
+			taggedPath = path
+		}
+	}
+	_, err := service.db.ExecContext(ctx, `INSERT INTO tag (name) VALUES ('a'), ('b')`)
+	require.NoError(t, err)
+	_, err = service.db.ExecContext(ctx, `INSERT INTO doc_tag (path, tag) VALUES (?, 'b'), (?, 'a')`, taggedPath, taggedPath)
+	require.NoError(t, err)
+
+	docs, err := service.ListByProject(ctx, "@test", false, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, docs, 60, "limit 0 must return every document")
+
+	for _, d := range docs {
+		if d.Path == taggedPath {
+			assert.Equal(t, []string{"a", "b"}, d.Tags)
+		} else {
+			assert.Empty(t, d.Tags)
+		}
+	}
+}
+
+func TestService_ListByProject_RejectsNegativePagination(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	_, err := service.ListByProject(context.Background(), "@test", false, -1, 0)
+	assert.Error(t, err)
+	_, err = service.ListByProject(context.Background(), "@test", false, 10, -1)
+	assert.Error(t, err)
+}
+
+func TestService_ArchiveFlagPersistedInFile(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	rec := &recordingWatcher{hashes: map[string]string{}}
+	service.watcher = rec
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Archivable",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, service.SoftDelete(ctx, path))
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, file.Meta.Archived, "SoftDelete must persist archived:true in the file")
+	hash, err := service.GetDocumentHash(ctx, path)
+	require.NoError(t, err)
+	assert.Equal(t, hash, rec.hashes[path], "archive write must be reported to the watcher")
+
+	require.NoError(t, service.Restore(ctx, path))
+	file, err = service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.False(t, file.Meta.Archived, "Restore must clear the archived flag in the file")
+}
+
+func TestService_Save_PreservesArchivedFlag(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "Archived Edit",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+	_, err = service.fm.SetArchived(path, true)
+	require.NoError(t, err)
+
+	_, err = service.Save(ctx, SaveRequest{
+		Path:         path,
+		ProjectAlias: "@test",
+		Title:        "Archived Edit 2",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, file.Meta.Archived, "a save must never drop the archived flag")
+}
+
+func TestService_SoftDeleteByProject_PersistsArchivedFlag(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	path, err := service.Save(ctx, SaveRequest{
+		ProjectAlias: "@test",
+		Title:        "In Project",
+		Blocks:       []BlockNoteBlock{},
+	})
+	require.NoError(t, err)
+
+	require.ErrorContains(t, service.SoftDeleteByProject(ctx, "@test"), "not archived")
+
+	_, err = service.db.ExecContext(ctx, `UPDATE project SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE alias = '@test'`)
+	require.NoError(t, err)
+	require.NoError(t, service.SoftDeleteByProject(ctx, "@test"))
+	file, err := service.fm.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, file.Meta.Archived)
+}
+
+func TestService_Save_WaitsForGitOperation(t *testing.T) {
+	service, _, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	release, _, ok := service.gitLock.TryAcquire("auto-sync")
+	require.True(t, ok)
+
+	saved := make(chan error, 1)
+	go func() {
+		_, err := service.Save(context.Background(), SaveRequest{ProjectAlias: "@test", Title: "During rebase", Blocks: []BlockNoteBlock{}})
+		saved <- err
+	}()
+
+	select {
+	case err := <-saved:
+		t.Fatalf("Save must wait while a git operation holds the lock, returned %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case err := <-saved:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Save did not resume after the git operation released the lock")
+	}
 }

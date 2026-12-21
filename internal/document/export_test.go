@@ -83,8 +83,8 @@ func TestExportDocument_BasicExport(t *testing.T) {
 	require.NoError(t, err, "Failed to read output file")
 
 	markdown := string(content)
-	assert.Contains(t, markdown, "title: Test Document")
-	assert.Contains(t, markdown, "project: @test")
+	assert.Contains(t, markdown, `title: "Test Document"`)
+	assert.Contains(t, markdown, `project: "@test"`)
 	assert.Contains(t, markdown, "Hello World")
 }
 
@@ -131,6 +131,19 @@ func TestExportDocument_EmptyOutputPath(t *testing.T) {
 	assert.Contains(t, err.Error(), "output path is required")
 }
 
+func TestExportDocument_RejectsNonMarkdownOutputPath(t *testing.T) {
+	exporter, v, cleanup := setupExportTest(t)
+	defer cleanup()
+
+	docPath := createTestDocument(t, v, "@test", "Test", []BlockNoteBlock{})
+	outputPath := filepath.Join(t.TempDir(), "evil.sh")
+
+	err := exporter.ExportDocument(ExportDocumentRequest{DocumentPath: docPath, OutputPath: outputPath})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".md")
+	assert.NoFileExists(t, outputPath)
+}
+
 func TestExportDocument_InvalidDocumentPath(t *testing.T) {
 	exporter, _, cleanup := setupExportTest(t)
 	defer cleanup()
@@ -170,7 +183,7 @@ func TestExportDocument_WithAssets(t *testing.T) {
 			ID:   "block2",
 			Type: "image",
 			Props: map[string]any{
-				"url":     "/api/assets/@test/" + assetInfo.Hash + assetInfo.Ext,
+				"url":     "/assets/@test/" + assetInfo.Hash + assetInfo.Ext,
 				"caption": "Test Image",
 			},
 		},
@@ -195,7 +208,7 @@ func TestExportDocument_WithAssets(t *testing.T) {
 
 	// Verify asset link was rewritten
 	assert.Contains(t, string(markdown), "./assets/"+assetInfo.Hash+assetInfo.Ext)
-	assert.NotContains(t, string(markdown), "/api/assets/")
+	assert.NotContains(t, string(markdown), "](/assets/")
 
 	// Verify asset was copied
 	assetPath := filepath.Join(outputDir, "assets", assetInfo.Hash+assetInfo.Ext)
@@ -350,7 +363,7 @@ func TestExportProject_WithAssets(t *testing.T) {
 			ID:   "block1",
 			Type: "image",
 			Props: map[string]any{
-				"url":     "/api/assets/@test/" + assetInfo.Hash + assetInfo.Ext,
+				"url":     "/assets/@test/" + assetInfo.Hash + assetInfo.Ext,
 				"caption": "Test",
 			},
 		},
@@ -392,21 +405,21 @@ func TestParseAssetURL_Valid(t *testing.T) {
 	}{
 		{
 			name:          "With extension",
-			url:           "/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
+			url:           "/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
 			expectedAlias: "@test",
 			expectedHash:  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			expectedExt:   ".png",
 		},
 		{
 			name:          "Without extension",
-			url:           "/api/assets/@myproject/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			url:           "/assets/@myproject/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			expectedAlias: "@myproject",
 			expectedHash:  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			expectedExt:   "",
 		},
 		{
 			name:          "Different extension",
-			url:           "/api/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.jpg",
+			url:           "/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.jpg",
 			expectedAlias: "@test",
 			expectedHash:  "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
 			expectedExt:   ".jpg",
@@ -439,15 +452,15 @@ func TestParseAssetURL_Invalid(t *testing.T) {
 		},
 		{
 			name: "Invalid hash length",
-			url:  "/api/assets/@test/short.png",
+			url:  "/assets/@test/short.png",
 		},
 		{
 			name: "Invalid hash characters",
-			url:  "/api/assets/@test/ghijklmnopqrstuvwxyzghijklmnopqrstuvwxyzghijklmnopqrstuvwxyz12.png",
+			url:  "/assets/@test/ghijklmnopqrstuvwxyzghijklmnopqrstuvwxyzghijklmnopqrstuvwxyz12.png",
 		},
 		{
 			name: "Missing project alias",
-			url:  "/api/assets/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
+			url:  "/assets/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
 		},
 		{
 			name: "Empty URL",
@@ -469,11 +482,11 @@ func TestExtractAssetReferences_Images(t *testing.T) {
 
 	markdown := `# Document
 
-![Image 1](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
+![Image 1](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
 
 Some text here.
 
-![Image 2](/api/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.jpg)
+![Image 2](/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.jpg)
 `
 
 	refs := exporter.extractAssetReferences(markdown)
@@ -490,7 +503,7 @@ func TestExtractAssetReferences_Links(t *testing.T) {
 
 	markdown := `# Document
 
-[Download File](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.pdf)
+[Download File](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.pdf)
 `
 
 	refs := exporter.extractAssetReferences(markdown)
@@ -505,9 +518,9 @@ func TestExtractAssetReferences_Mixed(t *testing.T) {
 
 	markdown := `# Document
 
-![Image](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
+![Image](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
 
-[File](/api/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf)
+[File](/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf)
 
 Regular [link](https://example.com) should be ignored.
 `
@@ -522,9 +535,9 @@ func TestExtractAssetReferences_Duplicates(t *testing.T) {
 
 	markdown := `# Document
 
-![Image 1](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
+![Image 1](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
 
-![Image 2](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
+![Image 2](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
 `
 
 	refs := exporter.extractAssetReferences(markdown)
@@ -553,7 +566,7 @@ func TestRewriteAssetLinks(t *testing.T) {
 
 	markdown := `# Document
 
-![Image](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
+![Image](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
 `
 
 	refs := []*assetReference{
@@ -561,13 +574,13 @@ func TestRewriteAssetLinks(t *testing.T) {
 			ProjectAlias: "@test",
 			Hash:         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			Ext:          ".png",
-			OriginalURL:  "/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
+			OriginalURL:  "/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
 		},
 	}
 
 	result := exporter.rewriteAssetLinks(markdown, refs)
 
-	assert.NotContains(t, result, "/api/assets/")
+	assert.NotContains(t, result, "](/assets/")
 	assert.Contains(t, result, "./assets/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png")
 }
 
@@ -577,26 +590,26 @@ func TestRewriteAssetLinks_MultipleRefs(t *testing.T) {
 
 	markdown := `# Document
 
-![Image 1](/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
-[File](/api/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf)
+![Image 1](/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)
+[File](/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf)
 `
 
 	refs := []*assetReference{
 		{
 			Hash:        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			Ext:         ".png",
-			OriginalURL: "/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
+			OriginalURL: "/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
 		},
 		{
 			Hash:        "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
 			Ext:         ".pdf",
-			OriginalURL: "/api/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf",
+			OriginalURL: "/assets/@test/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf",
 		},
 	}
 
 	result := exporter.rewriteAssetLinks(markdown, refs)
 
-	assert.NotContains(t, result, "/api/assets/")
+	assert.NotContains(t, result, "](/assets/")
 	assert.Contains(t, result, "./assets/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png")
 	assert.Contains(t, result, "./assets/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf")
 }
@@ -618,7 +631,7 @@ func TestCopyAsset_Success(t *testing.T) {
 		ProjectAlias: "@test",
 		Hash:         assetInfo.Hash,
 		Ext:          assetInfo.Ext,
-		OriginalURL:  "/api/assets/@test/" + assetInfo.Hash + assetInfo.Ext,
+		OriginalURL:  "/assets/@test/" + assetInfo.Hash + assetInfo.Ext,
 	}
 
 	err = exporter.copyAsset(ref, assetsDir)
@@ -642,7 +655,7 @@ func TestCopyAsset_AssetNotFound(t *testing.T) {
 		ProjectAlias: "@test",
 		Hash:         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		Ext:          ".png",
-		OriginalURL:  "/api/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
+		OriginalURL:  "/assets/@test/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
 	}
 
 	err := exporter.copyAsset(ref, assetsDir)

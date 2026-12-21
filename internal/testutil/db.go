@@ -3,10 +3,8 @@ package testutil
 
 import (
 	"database/sql"
-	"fmt"
-	"os"
+	"path/filepath"
 	"testing"
-	"time"
 	"yanta/internal/db"
 
 	_ "modernc.org/sqlite"
@@ -23,26 +21,10 @@ import (
 //	    defer testutil.CleanupTestDB(t, database)
 //	    // ... test code
 //	}
-func SetupTestDB(t *testing.T) *sql.DB {
+func SetupTestDB(t testing.TB) *sql.DB {
 	t.Helper()
 
-	// Create a temporary file for the test database
-	// Replace slashes in test name to avoid path separator issues in subtests
-	testName := t.Name()
-	testName = fmt.Sprintf("%s-%s", testName[:min(len(testName), 10)], fmt.Sprintf("%d", time.Now().UnixNano()))
-	tmpfile, err := os.CreateTemp("", fmt.Sprintf("yanta-test-%s-*.db", testName))
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	tmpfile.Close()
-	dbPath := tmpfile.Name()
-
-	// Clean up the temp file and WAL files when the test completes
-	t.Cleanup(func() {
-		os.Remove(dbPath)
-		os.Remove(dbPath + "-wal")
-		os.Remove(dbPath + "-shm")
-	})
+	dbPath := filepath.Join(t.TempDir(), "test.db")
 
 	// Open the database using the standard OpenDB function
 	database, err := db.OpenDB(dbPath)
@@ -69,7 +51,7 @@ func SetupTestDB(t *testing.T) *sql.DB {
 //	    defer testutil.CleanupTestDB(t, database)
 //	    // ... test code
 //	}
-func CleanupTestDB(t *testing.T, database *sql.DB) {
+func CleanupTestDB(t testing.TB, database *sql.DB) {
 	t.Helper()
 	if err := db.CloseDB(database); err != nil {
 		t.Errorf("Failed to close test database: %v", err)

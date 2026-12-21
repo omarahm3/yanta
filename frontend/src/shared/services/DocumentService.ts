@@ -36,6 +36,7 @@ export async function saveDocument(request: SaveDocumentRequest): Promise<string
 		Assets: request.assets || {},
 		Tags: request.tags,
 		ExpectedHash: request.expectedHash || "",
+		Recreate: request.recreate === true,
 	});
 
 	return await Save(backendRequest);
@@ -84,8 +85,8 @@ export async function restoreDocument(path: string): Promise<void> {
 export async function moveDocumentToProject(
 	path: string,
 	targetProjectAlias: string,
-): Promise<void> {
-	await MoveToProject(path, targetProjectAlias);
+): Promise<string> {
+	return await MoveToProject(path, targetProjectAlias);
 }
 
 export async function getDocumentHash(path: string): Promise<string> {

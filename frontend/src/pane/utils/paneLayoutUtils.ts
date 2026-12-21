@@ -2,7 +2,7 @@
  * Barrel: pane layout utilities split into focused modules.
  * - paneId: generatePaneId
  * - paneTreeQueries: findPane, countLeaves, getLeaves, getLeafPaths, getPathToLeaf, PathStep
- * - paneTreeMutations: splitPane, closePane, resizePane, openDocumentInPane, updateScrollPosition, moveDocumentBetweenPanes, swapPaneDocuments
+ * - paneTreeMutations: splitPane, closePane, resizePane, openDocumentInPane, moveDocumentBetweenPanes, swapPaneDocuments
  * - paneLayoutValidation: validateLayout, restoreLayout
  * - paneNavigation: getNextLeafId, getPreviousLeafId, getPaneInDirection, PaneDirection
  */
@@ -22,7 +22,6 @@ export {
 	resizePane,
 	splitPane,
 	swapPaneDocuments,
-	updateScrollPosition,
 } from "./paneTreeMutations";
 export {
 	countLeaves,

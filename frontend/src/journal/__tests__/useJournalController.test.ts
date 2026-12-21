@@ -56,6 +56,7 @@ vi.mock("../../../bindings/yanta/internal/journal/wailsservice", () => ({
 	),
 	DeleteEntry: vi.fn(() => Promise.resolve()),
 	RestoreEntry: vi.fn(() => Promise.resolve()),
+	UpdateEntry: vi.fn(() => Promise.resolve()),
 	ListDates: vi.fn(() => Promise.resolve(["2026-01-30"])),
 	PromoteToDocument: vi.fn(() => Promise.resolve("path/to/doc")),
 }));
@@ -319,6 +320,50 @@ describe("useJournalController", () => {
 		await waitFor(() => {
 			expect(RestoreEntry).toHaveBeenCalledTimes(2);
 		});
+	});
+
+	it("notifies when deleting selected entries fails", async () => {
+		vi.mocked(DeleteEntry).mockRejectedValueOnce(new Error("entry not found"));
+		const { result } = renderHook(() => useJournalController({ onNavigate: vi.fn() }));
+
+		await waitFor(() => {
+			expect(result.current.entries).toHaveLength(3);
+		});
+
+		act(() => {
+			result.current.toggleSelection("entry1");
+		});
+		act(() => {
+			result.current.handleDeleteSelected();
+		});
+		await act(async () => {
+			await result.current.confirmDialog.onConfirm();
+		});
+
+		expect(mockNotify.error).toHaveBeenCalledWith("Failed to delete journal entries");
+	});
+
+	it("keeps the highlight after an inline edit", async () => {
+		const { result } = renderHook(() => useJournalController({ onNavigate: vi.fn() }));
+
+		await waitFor(() => {
+			expect(result.current.entries).toHaveLength(3);
+		});
+
+		act(() => {
+			result.current.highlightNext();
+		});
+		act(() => {
+			result.current.highlightNext();
+		});
+		expect(result.current.highlightedIndex).toBe(2);
+
+		await act(async () => {
+			await result.current.updateEntry("entry3", "edited", []);
+		});
+
+		expect(result.current.entries[2].content).toBe("edited");
+		expect(result.current.highlightedIndex).toBe(2);
 	});
 
 	it("clarifies recoverability in the delete confirmation message", async () => {

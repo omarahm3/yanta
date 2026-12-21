@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMergedConfig } from "@/config/usePreferencesOverrides";
 import { useProjectContext } from "../../project";
 import { moveDocumentToProject } from "../../shared/services/DocumentService";
-import { useDialog } from "../../shared/stores/dialog.store";
 import type { Project } from "../../shared/types/Project";
 import {
 	Dialog,
@@ -32,7 +31,6 @@ export const MoveDocumentDialog: React.FC<MoveDocumentDialogProps> = ({
 	onMoved,
 }) => {
 	const { timeouts } = useMergedConfig();
-	const { openDialog, closeDialog } = useDialog();
 	const { projects } = useProjectContext();
 	const [filterQuery, setFilterQuery] = useState("");
 	const [highlightedIndex, setHighlightedIndex] = useState(0);
@@ -49,7 +47,6 @@ export const MoveDocumentDialog: React.FC<MoveDocumentDialogProps> = ({
 		}
 
 		if (isOpen) {
-			openDialog();
 			setFilterQuery("");
 			setHighlightedIndex(0);
 			setError(null);
@@ -57,8 +54,6 @@ export const MoveDocumentDialog: React.FC<MoveDocumentDialogProps> = ({
 				inputRef.current?.focus();
 				focusTimeoutRef.current = null;
 			}, timeouts.focusRestoreMs);
-		} else {
-			closeDialog();
 		}
 
 		return () => {
@@ -67,7 +62,7 @@ export const MoveDocumentDialog: React.FC<MoveDocumentDialogProps> = ({
 				focusTimeoutRef.current = null;
 			}
 		};
-	}, [isOpen, openDialog, closeDialog, timeouts.focusRestoreMs]);
+	}, [isOpen, timeouts.focusRestoreMs]);
 
 	const filteredProjects = useMemo(
 		() =>

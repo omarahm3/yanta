@@ -2,53 +2,38 @@
 package testenv
 
 import (
-	"os"
 	"runtime"
 	"testing"
 )
 
-// SetTestHome sets the home directory for testing in a cross-platform way.
-// On Windows, os.UserHomeDir() uses USERPROFILE, on Unix it uses HOME.
-// Returns a cleanup function that restores the original values.
+// IsolatedEnvVar marks a test process as pointed away from the real ~/.yanta.
+// config.getAppRootDirectory refuses to resolve the real home under go test
+// unless it is set.
+const IsolatedEnvVar = "YANTA_TEST_ISOLATED"
+
+// SetTestHome points the user home at dir and blanks YANTA_HOME so the app
+// root resolves to dir/.yanta. On Windows, os.UserHomeDir() uses USERPROFILE,
+// on Unix it uses HOME. Values are restored when the test ends.
 //
 // Usage:
 //
 //	func TestMyFunc(t *testing.T) {
-//	    tempDir := t.TempDir()
-//	    cleanup := testenv.SetTestHome(t, tempDir)
-//	    defer cleanup()
+//	    testenv.SetTestHome(t, t.TempDir())
 //	    // ... test code
 //	}
-func SetTestHome(t *testing.T, dir string) func() {
+func SetTestHome(t *testing.T, dir string) {
 	t.Helper()
-	var oldHome, oldUserProfile string
-
 	if runtime.GOOS == "windows" {
-		oldUserProfile = os.Getenv("USERPROFILE")
-		os.Setenv("USERPROFILE", dir)
+		t.Setenv("USERPROFILE", dir)
 	}
-	// Always set HOME for compatibility
-	oldHome = os.Getenv("HOME")
-	os.Setenv("HOME", dir)
-
-	return func() {
-		os.Setenv("HOME", oldHome)
-		if runtime.GOOS == "windows" {
-			os.Setenv("USERPROFILE", oldUserProfile)
-		}
-	}
+	t.Setenv("HOME", dir)
+	t.Setenv("YANTA_HOME", "")
+	t.Setenv(IsolatedEnvVar, "1")
 }
 
-// SetTestAppHome sets YANTA_HOME for testing.
-func SetTestAppHome(t *testing.T, dir string) func() {
+// SetTestAppHome sets YANTA_HOME for the duration of the test.
+func SetTestAppHome(t *testing.T, dir string) {
 	t.Helper()
-	old := os.Getenv("YANTA_HOME")
-	os.Setenv("YANTA_HOME", dir)
-	return func() {
-		if old == "" {
-			_ = os.Unsetenv("YANTA_HOME")
-		} else {
-			_ = os.Setenv("YANTA_HOME", old)
-		}
-	}
+	t.Setenv("YANTA_HOME", dir)
+	t.Setenv(IsolatedEnvVar, "1")
 }

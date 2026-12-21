@@ -82,4 +82,25 @@ describe("useJournalController escape gating", () => {
 
 		expect(result.current.selectedIds.size).toBe(1);
 	});
+
+	it("Escape already handled by a dialog layer does not clear selection", async () => {
+		const { result } = renderHook(() => useJournalController({ onNavigate: vi.fn() }));
+		await waitFor(() => {
+			expect(result.current.entries).toHaveLength(2);
+		});
+
+		act(() => {
+			result.current.toggleSelection("entry1");
+		});
+		expect(result.current.selectedIds.size).toBe(1);
+
+		const handledByLayer = (e: KeyboardEvent) => e.preventDefault();
+		window.addEventListener("keydown", handledByLayer, { capture: true });
+		act(() => {
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+		});
+		window.removeEventListener("keydown", handledByLayer, { capture: true });
+
+		expect(result.current.selectedIds.size).toBe(1);
+	});
 });

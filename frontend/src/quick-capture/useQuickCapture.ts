@@ -2,9 +2,10 @@ import { useCallback, useRef, useState } from "react";
 import { AppendEntryRequest } from "../../bindings/yanta/internal/journal/models";
 import { AppendEntry } from "../../bindings/yanta/internal/journal/wailsservice";
 import { BackendLogger } from "../shared/utils/backendLogger";
+import { vaultStorageKey } from "../shared/utils/vaultStorageKey";
 import { parseContent, parseProject, parseTags } from "./parser";
 
-const LAST_PROJECT_KEY = "yanta:lastProject";
+const LAST_PROJECT_KEY = vaultStorageKey("yanta:lastProject");
 
 export interface SavedEntryInfo {
 	id: string;
@@ -57,6 +58,8 @@ export function useQuickCapture(options?: UseQuickCaptureOptions): UseQuickCaptu
 	const isSavingRef = useRef(false);
 	const optionsRef = useRef(options);
 	optionsRef.current = options;
+	const contentRef = useRef(content);
+	contentRef.current = content;
 
 	// Parse content to extract tags and project
 	const setContent = useCallback((newContent: string) => {
@@ -108,8 +111,8 @@ export function useQuickCapture(options?: UseQuickCaptureOptions): UseQuickCaptu
 
 			localStorage.setItem(LAST_PROJECT_KEY, projectAlias);
 
-			setContentInternal("");
-			setTags([]);
+			const live = contentRef.current;
+			setContent(live.startsWith(content) ? live.slice(content.length).trimStart() : live);
 
 			return { id: entry.id, projectAlias, date: entryDate(entry.created) };
 		} catch (err) {
@@ -120,7 +123,7 @@ export function useQuickCapture(options?: UseQuickCaptureOptions): UseQuickCaptu
 			isSavingRef.current = false;
 			setIsSaving(false);
 		}
-	}, [content, tags, selectedProject]);
+	}, [content, tags, selectedProject, setContent]);
 
 	const removeTag = useCallback(
 		(tagToRemove: string) => {

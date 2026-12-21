@@ -16,6 +16,7 @@ import {
 } from "../../bindings/yanta/internal/journal/wailsservice";
 import { parseContent, parseTags } from "../quick-capture/parser";
 import { useNotification } from "../shared/hooks";
+import { useLatestRef } from "../shared/hooks/useLatestRef";
 import { BackendLogger } from "../shared/utils/backendLogger";
 import { todayLocalString } from "../shared/utils/date";
 import type { JournalEntryData } from "./JournalEntry";
@@ -67,6 +68,7 @@ export function useJournal({
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 	const [date, setDateInternal] = useState(() => initialDate || todayLocalString());
 	const refreshRequestIdRef = useRef(0);
+	const viewKeyRef = useLatestRef({ projectAlias, date });
 
 	// Update date when initialDate prop changes (e.g., from navigation)
 	useEffect(() => {
@@ -75,6 +77,10 @@ export function useJournal({
 			setSelectedIds(new Set());
 		}
 	}, [initialDate]);
+
+	useEffect(() => {
+		setSelectedIds(new Set());
+	}, [projectAlias]);
 
 	// Convert backend entry to frontend format
 	const mapEntry = (entry: {
@@ -94,6 +100,11 @@ export function useJournal({
 	// Fetch entries. When requestId is passed (from effect), ignore result if a newer request started.
 	const refresh = useCallback(
 		async (requestId?: number) => {
+			const isStale = () =>
+				projectAlias !== viewKeyRef.current.projectAlias ||
+				date !== viewKeyRef.current.date ||
+				(requestId !== undefined && requestId !== refreshRequestIdRef.current);
+			if (isStale()) return;
 			setIsLoading(true);
 			setError(null);
 
@@ -101,29 +112,27 @@ export function useJournal({
 				if (projectAlias === "all") {
 					// Fetch from all projects
 					const result = await GetAllActiveEntries(date);
-					if (requestId !== undefined && requestId !== refreshRequestIdRef.current) return;
+					if (isStale()) return;
 					const mappedEntries = (result || []).map(mapEntry);
 					setEntries(mappedEntries);
 				} else {
 					// Fetch from specific project
 					const result = await GetActiveEntries(projectAlias, date);
-					if (requestId !== undefined && requestId !== refreshRequestIdRef.current) return;
+					if (isStale()) return;
 					const mappedEntries = (result || []).map(mapEntry);
 					setEntries(mappedEntries);
 				}
 			} catch (err) {
-				if (requestId !== undefined && requestId !== refreshRequestIdRef.current) return;
+				if (isStale()) return;
 				BackendLogger.error("Failed to fetch journal entries:", err);
 				setError("Failed to load entries");
 				setEntries([]);
 				notifyError("Failed to load journal entries");
 			} finally {
-				if (requestId === undefined || requestId === refreshRequestIdRef.current) {
-					setIsLoading(false);
-				}
+				if (!isStale()) setIsLoading(false);
 			}
 		},
-		[projectAlias, date, notifyError],
+		[projectAlias, date, notifyError, viewKeyRef],
 	);
 
 	// Fetch on mount and when dependencies change; cancel in-flight when deps change

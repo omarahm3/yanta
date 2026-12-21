@@ -137,7 +137,7 @@ The following versions are required for development and **must** match CI/CD:
 
 - **Go:** 1.25.7+
 - **Node.js:** 22.12+
-- **Wails:** v3.0.0-alpha2.117 (`wails3` command; must match exactly)
+- **Wails:** the version in go.mod, currently v3.1.0 (`wails3` command; must match exactly)
 
 ### Initial Setup
 
@@ -157,7 +157,7 @@ make build          # Build frontend + backend
 
 ```bash
 # Install Wails v3 CLI
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha2.117
+go install github.com/wailsapp/wails/v3/cmd/wails3@"$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
 # Install frontend dependencies
 cd frontend && npm ci

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"yanta/internal/config"
@@ -9,8 +11,7 @@ import (
 
 func TestResolveEffectiveMode(t *testing.T) {
 	tempDir := t.TempDir()
-	cleanupDataDir := testenv.SetTestAppHome(t, tempDir)
-	defer cleanupDataDir()
+	testenv.SetTestAppHome(t, tempDir)
 	clearAutoFallbackFlag()
 	defer clearAutoFallbackFlag()
 
@@ -52,4 +53,27 @@ func TestResolveEffectiveMode(t *testing.T) {
 			t.Fatalf("expected compat, got %s", got)
 		}
 	})
+}
+
+func TestHasPCIVendor(t *testing.T) {
+	dir := t.TempDir()
+	writeVendor := func(dev, vendor string) {
+		if err := os.MkdirAll(filepath.Join(dir, dev), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, dev, "vendor"), []byte(vendor+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pattern := filepath.Join(dir, "*", "vendor")
+
+	writeVendor("a", "0x8086")
+	if hasPCIVendor(pattern, "0x10de") {
+		t.Fatal("expected no nvidia device with only intel present")
+	}
+
+	writeVendor("b", "0x10de")
+	if !hasPCIVendor(pattern, "0x10de") {
+		t.Fatal("expected nvidia device to be detected")
+	}
 }

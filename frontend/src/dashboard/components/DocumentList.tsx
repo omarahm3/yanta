@@ -135,7 +135,7 @@ export const DocumentList: React.FC<DocumentListProps> = ({
 			: currentProjectAlias
 				? {
 						icon: <FilePlus className="h-6 w-6" aria-hidden="true" />,
-						title: `No documents in @${currentProjectAlias} yet`,
+						title: `No documents in ${currentProjectAlias} yet`,
 						description: "Create the first document in this project to get writing.",
 						actionLabel: "Create first document",
 						onAction: onCreateDocument,
@@ -324,17 +324,11 @@ const DocumentListItem: React.FC<DocumentListItemProps> = React.memo(
 			onDocumentClick(doc.path);
 		};
 
-		const handleItemClickKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
-			if (event.key === "Enter") {
+		const handleRowKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+			if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && onOpenInSplit) {
 				event.preventDefault();
-				if ((event.metaKey || event.ctrlKey) && onOpenInSplit) {
-					onOpenInSplit(doc.path);
-				} else {
-					handleOpen();
-				}
-			} else if (event.key === " ") {
-				event.preventDefault();
-				handleOpen();
+				event.stopPropagation();
+				onOpenInSplit(doc.path);
 			}
 		};
 
@@ -359,13 +353,13 @@ const DocumentListItem: React.FC<DocumentListItemProps> = React.memo(
 						className={itemClasses}
 						style={backgroundStyle}
 						role="listitem"
-						aria-selected={isSelected}
 						tabIndex={isHighlighted ? 0 : -1}
 						onFocus={() => onHighlightDocument?.(index)}
 						data-highlighted={isHighlighted}
 						data-selected={isSelected}
 						draggable
 						onDragStart={handleDragStart}
+						onKeyDown={handleRowKeyDown}
 					>
 						<div className="flex items-start gap-2.5">
 							<Button
@@ -387,11 +381,8 @@ const DocumentListItem: React.FC<DocumentListItemProps> = React.memo(
 							</span>
 							<div
 								className="flex-1 cursor-pointer"
-								role="button"
-								tabIndex={0}
 								onClick={handleItemClick}
 								onAuxClick={handleItemAuxClick}
-								onKeyDown={handleItemClickKeyDown}
 							>
 								<div className="flex items-center gap-2">
 									{doc.kind === "canvas" ? (

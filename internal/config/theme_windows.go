@@ -27,11 +27,15 @@ var (
 // syncNativeWindowTheme repaints the Windows title bar to match the selected
 // theme. Wails applies the title-bar theme only at window creation and on OS
 // theme-change events, so an in-app switch needs this manual nudge.
+func SystemPrefersDark() bool {
+	return w32.IsCurrentlyDarkMode()
+}
+
 func syncNativeWindowTheme(window *application.WebviewWindow, theme string) {
 	if window == nil {
 		return
 	}
-	isDark := theme == ThemeDark || (theme != ThemeLight && w32.IsCurrentlyDarkMode())
+	isDark := theme == ThemeDark || (theme != ThemeLight && SystemPrefersDark())
 	application.InvokeAsync(func() {
 		ptr := window.NativeWindow()
 		if ptr == nil {

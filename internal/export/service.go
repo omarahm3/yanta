@@ -1,6 +1,7 @@
 package export
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"yanta/internal/asset"
 	"yanta/internal/document"
 	"yanta/internal/logger"
+	"yanta/internal/vault"
 )
 
 type DocumentProvider interface {
@@ -21,6 +23,7 @@ type VaultProvider interface {
 	RootPath() string
 	DocumentPath(relativePath string) (string, error)
 	AssetsPath(projectAlias string) string
+	EnsureProjectDir(projectAlias string) error
 }
 
 type Service struct {
@@ -56,6 +59,10 @@ func (s *Service) ExportToPDF(ctx context.Context, req ExportRequest) error {
 
 	if strings.TrimSpace(req.OutputPath) == "" {
 		return fmt.Errorf("output path is required")
+	}
+
+	if !strings.EqualFold(filepath.Ext(req.OutputPath), ".pdf") {
+		return fmt.Errorf("output path must end in .pdf")
 	}
 
 	logger.WithFields(map[string]any{
@@ -142,6 +149,11 @@ func (s *Service) ExportCanvasImage(ctx context.Context, req ExportImageRequest)
 		return fmt.Errorf("image data is required")
 	}
 
+	ext := strings.ToLower(filepath.Ext(req.OutputPath))
+	if ext != ".png" && ext != ".svg" {
+		return fmt.Errorf("invalid canvas export path: only .png or .svg allowed")
+	}
+
 	// Bound the payload before decoding so an oversized canvas export can't
 	// balloon memory during base64 decode (a ~4/3 blowup of an already-huge
 	// string). Preflight the encoded length against the same per-asset cap the
@@ -159,16 +171,25 @@ func (s *Service) ExportCanvasImage(ctx context.Context, req ExportImageRequest)
 		return fmt.Errorf("image data too large: max %dMB", maxMB)
 	}
 
+	switch ext {
+	case ".png":
+		if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+			return fmt.Errorf("image data is not a PNG")
+		}
+	case ".svg":
+		trimmed := bytes.TrimSpace(data)
+		if !bytes.HasPrefix(trimmed, []byte("<svg")) && !bytes.HasPrefix(trimmed, []byte("<?xml")) {
+			return fmt.Errorf("image data is not an SVG")
+		}
+	}
+
 	outputDir := filepath.Dir(req.OutputPath)
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		logger.WithError(err).WithField("dir", outputDir).Error("failed to create output directory")
 		return fmt.Errorf("creating output directory: %w", err)
 	}
 
-	// Write atomically (temp file + fsync + rename) so a crash mid-write can't
-	// leave a truncated image where a whole one is expected. Mirrors the helpers
-	// in internal/asset/io.go and internal/document/io.go.
-	if err := writeFileAtomic(req.OutputPath, data, 0644); err != nil {
+	if err := vault.WriteFileAtomic(req.OutputPath, data, 0644); err != nil {
 		logger.WithError(err).WithField("path", req.OutputPath).Error("failed to write canvas image")
 		return fmt.Errorf("writing image file: %w", err)
 	}
@@ -178,40 +199,5 @@ func (s *Service) ExportCanvasImage(ctx context.Context, req ExportImageRequest)
 		"bytes":      len(data),
 	}).Info("canvas image export completed successfully")
 
-	return nil
-}
-
-// writeFileAtomic writes data to a temp file in the same directory, fsyncs it,
-// then renames it into place so a reader never observes a partially-written file
-// and a crash mid-write can't leave a truncated one. Mirrors the private helpers
-// in internal/asset/io.go and internal/document/io.go (those are unexported, so
-// the pattern is repeated here rather than shared).
-func writeFileAtomic(filePath string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(filePath)
-	tmp, err := os.CreateTemp(dir, ".tmp-export-*")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	// Best-effort cleanup if we bail before the rename.
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("writing temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("syncing temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("closing temp file: %w", err)
-	}
-	if err := os.Chmod(tmpPath, perm); err != nil {
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		return fmt.Errorf("renaming temp file into place: %w", err)
-	}
 	return nil
 }

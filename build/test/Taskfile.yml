@@ -10,6 +10,7 @@ includes:
 
 vars:
   COVERAGE_OUT: 'coverage.out'
+  COVERAGE_MIN: '{{.COVERAGE_MIN | default "60"}}'
   COVERAGE_HTML: 'coverage.html'
   GO_CACHE_DIR: '{{.GO_CACHE_DIR | default ".gocache"}}'
 
@@ -61,20 +62,25 @@ tasks:
         MSG: "Backend tests passed"
 
   backend:coverage-report:
-    summary: Generate backend coverage report (cross-platform)
+    summary: Generate backend coverage report and enforce the floor (cross-platform)
     internal: true
+    env:
+      COVERAGE_OUT: '{{.COVERAGE_OUT}}'
+      ROOT_DIR: '{{.ROOT_DIR}}'
+      COVERAGE_MIN: '{{.COVERAGE_MIN}}'
     cmds:
-    # Cross-platform: Check if coverage file exists and display summary
+    # Windows: external .ps1 so Task's shell does not expand PowerShell variables
     - |
       {{if eq OS "windows"}}
-      powershell -NoProfile -Command "Set-Location '{{.ROOT_DIR}}'; if (Test-Path '{{.COVERAGE_OUT}}') { Write-Output ''; Write-Output 'Coverage Summary:'; go tool cover -func '{{.COVERAGE_OUT}}' | Select-Object -Last 1 }"
+      powershell -NoProfile -ExecutionPolicy Bypass -File build/scripts/coverage-report.ps1
       {{else}}
       cd "{{.ROOT_DIR}}"
-      if [ -f "{{.COVERAGE_OUT}}" ]; then
-        echo ""
-        echo "Coverage Summary:"
-        go tool cover -func={{.COVERAGE_OUT}} | tail -1
-      fi
+      test -f "{{.COVERAGE_OUT}}" || { echo "coverage profile {{.COVERAGE_OUT}} missing" >&2; exit 1; }
+      echo ""
+      echo "Coverage Summary:"
+      total=$(go tool cover -func={{.COVERAGE_OUT}} | tail -1 | awk '{print $NF}' | tr -d '%')
+      echo "total statements: ${total}% (floor {{.COVERAGE_MIN}}%)"
+      awk -v t="$total" -v m="{{.COVERAGE_MIN}}" 'BEGIN { exit (t+0 < m+0) ? 1 : 0 }' || { echo "backend coverage ${total}% is below the {{.COVERAGE_MIN}}% floor" >&2; exit 1; }
       {{end}}
 
   backend:coverage-html:
@@ -141,19 +147,24 @@ tasks:
         MSG: "Frontend type check passed"
 
   frontend:unit:
-    summary: Run frontend unit tests (when implemented)
+    summary: Run frontend unit tests (cross-platform)
+    deps:
+    - common:ensure:npm
     cmds:
-    - task: common:log:info
+    - task: common:log:section
       vars:
-        MSG: "Frontend unit tests not yet implemented"
-    # TODO: Add when frontend tests are implemented
-    # Cross-platform ready:
-    # - |
-    #   {{if eq OS "windows"}}
-    #   powershell -NoProfile -Command "Set-Location '{{.ROOT_DIR}}/frontend'; npm test"
-    #   {{else}}
-    #   cd "{{.ROOT_DIR}}/frontend" && npm test
-    #   {{end}}
+        MSG: "Running Frontend Unit Tests"
+    - task: frontend:install
+    - task: bindings
+    - |
+      {{if eq OS "windows"}}
+      powershell -NoProfile -Command "Set-Location '{{.ROOT_DIR}}/frontend'; npm test"
+      {{else}}
+      cd "{{.ROOT_DIR}}/frontend" && npm test
+      {{end}}
+    - task: common:log:success
+      vars:
+        MSG: "Frontend unit tests passed"
 
   frontend:install:
     summary: Install frontend dependencies (cross-platform)

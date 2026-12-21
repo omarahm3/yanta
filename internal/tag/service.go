@@ -12,42 +12,26 @@ import (
 	"yanta/internal/logger"
 )
 
-// SyncNotifier schedules a git auto-sync after a vault mutation. Tag writes via
-// the command line mutate document files directly (bypassing document.Save's
-// indexer path), so without this they would not trigger a sync.
-type SyncNotifier interface {
-	NotifyChange(reason string)
-}
-
 type Service struct {
-	db           *sql.DB
-	store        *Store
-	fm           *document.FileManager
-	eventBus     *events.EventBus
-	syncNotifier SyncNotifier
-}
-
-// SetSyncNotifier wires the git auto-sync notifier so tag writes schedule a sync.
-func (s *Service) SetSyncNotifier(n SyncNotifier) {
-	s.syncNotifier = n
-}
-
-func (s *Service) notifySync(reason string) {
-	if s.syncNotifier != nil {
-		s.syncNotifier.NotifyChange(reason)
-	}
+	db       *sql.DB
+	store    *Store
+	fm       *document.FileManager
+	docs     *document.Service
+	eventBus *events.EventBus
 }
 
 func NewService(
 	db *sql.DB,
 	store *Store,
 	fm *document.FileManager,
+	docs *document.Service,
 	eventBus *events.EventBus,
 ) *Service {
 	return &Service{
 		db:       db,
 		store:    store,
 		fm:       fm,
+		docs:     docs,
 		eventBus: eventBus,
 	}
 }
@@ -148,6 +132,37 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
+// writeTags routes a tag edit through document.Service.Save so it shares the
+// save lock, conflict check, watcher self-write note and index rollback with
+// editor saves. Save reindexes doc_tag from the file and schedules a git sync.
+func (s *Service) writeTags(ctx context.Context, docPath string, edit func([]string) []string) ([]string, error) {
+	existing, err := s.fm.ReadFile(docPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading document file: %w", err)
+	}
+	tags := normalizeTags(edit(existing.Meta.Tags))
+	_, err = s.docs.Save(ctx, document.SaveRequest{
+		Path:         docPath,
+		ProjectAlias: existing.Meta.Project,
+		Title:        existing.Meta.Title,
+		Kind:         existing.Kind,
+		Blocks:       existing.Blocks,
+		Scene:        existing.Scene,
+		Assets:       existing.Assets,
+		Tags:         tags,
+		ExpectedHash: document.ComputeFileHash(existing),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("saving document tags: %w", err)
+	}
+
+	s.emitEvent(events.DocumentTagsUpdated, map[string]any{
+		"path": docPath,
+		"tags": tags,
+	})
+	return tags, nil
+}
+
 func (s *Service) AddTagsToDocument(ctx context.Context, docPath string, tagNames []string) error {
 	if docPath == "" {
 		return fmt.Errorf("document path is required")
@@ -157,37 +172,21 @@ func (s *Service) AddTagsToDocument(ctx context.Context, docPath string, tagName
 		return fmt.Errorf("at least one tag name is required")
 	}
 
-	err := s.fm.UpdateFile(docPath, func(doc *document.DocumentFile) error {
-		doc.Meta.Tags = append(doc.Meta.Tags, tagNames...)
-		return nil
+	tags, err := s.writeTags(ctx, docPath, func(current []string) []string {
+		return append(current, tagNames...)
 	})
 	if err != nil {
 		logger.WithError(err).WithFields(logrus.Fields{
 			"docPath": docPath,
 			"tags":    tagNames,
-		}).Error("failed to update document file")
-		return fmt.Errorf("updating document file: %w", err)
+		}).Error("failed to add tags to document")
+		return err
 	}
-
-	if err := s.store.AddTagsToDocument(ctx, docPath, tagNames); err != nil {
-		logger.WithError(err).WithFields(logrus.Fields{
-			"docPath": docPath,
-			"tags":    tagNames,
-		}).Error("failed to update tag index")
-		return fmt.Errorf("updating tag index: %w", err)
-	}
-
-	s.emitEvent(events.DocumentTagsUpdated, map[string]any{
-		"path": docPath,
-		"tags": tagNames,
-	})
 
 	logger.WithFields(logrus.Fields{
 		"docPath": docPath,
-		"tags":    tagNames,
+		"tags":    tags,
 	}).Info("tags added to document")
-
-	s.notifySync("tags added to " + docPath)
 	return nil
 }
 
@@ -204,48 +203,32 @@ func (s *Service) RemoveTagsFromDocument(
 		return fmt.Errorf("at least one tag name is required")
 	}
 
-	err := s.fm.UpdateFile(docPath, func(doc *document.DocumentFile) error {
-		toRemove := make(map[string]bool)
-		for _, tag := range tagNames {
-			toRemove[tag] = true
-		}
+	toRemove := make(map[string]bool)
+	for _, tag := range normalizeTags(tagNames) {
+		toRemove[tag] = true
+	}
 
-		filtered := make([]string, 0, len(doc.Meta.Tags))
-		for _, tag := range doc.Meta.Tags {
+	tags, err := s.writeTags(ctx, docPath, func(current []string) []string {
+		filtered := make([]string, 0, len(current))
+		for _, tag := range current {
 			if !toRemove[tag] {
 				filtered = append(filtered, tag)
 			}
 		}
-		doc.Meta.Tags = filtered
-		return nil
+		return filtered
 	})
 	if err != nil {
 		logger.WithError(err).WithFields(logrus.Fields{
 			"docPath": docPath,
 			"tags":    tagNames,
-		}).Error("failed to update document file")
-		return fmt.Errorf("updating document file: %w", err)
+		}).Error("failed to remove tags from document")
+		return err
 	}
-
-	if err := s.store.RemoveTagsFromDocument(ctx, docPath, tagNames); err != nil {
-		logger.WithError(err).WithFields(logrus.Fields{
-			"docPath": docPath,
-			"tags":    tagNames,
-		}).Error("failed to update tag index")
-		return fmt.Errorf("updating tag index: %w", err)
-	}
-
-	s.emitEvent(events.DocumentTagsUpdated, map[string]any{
-		"path": docPath,
-		"tags": tagNames,
-	})
 
 	logger.WithFields(logrus.Fields{
 		"docPath": docPath,
-		"tags":    tagNames,
+		"tags":    tags,
 	}).Info("tags removed from document")
-
-	s.notifySync("tags removed from " + docPath)
 	return nil
 }
 
@@ -254,28 +237,12 @@ func (s *Service) RemoveAllDocumentTags(ctx context.Context, docPath string) err
 		return fmt.Errorf("document path is required")
 	}
 
-	err := s.fm.UpdateFile(docPath, func(doc *document.DocumentFile) error {
-		doc.Meta.Tags = []string{}
-		return nil
-	})
-	if err != nil {
-		logger.WithError(err).WithField("docPath", docPath).Error("failed to update document file")
-		return fmt.Errorf("updating document file: %w", err)
+	if _, err := s.writeTags(ctx, docPath, func([]string) []string { return []string{} }); err != nil {
+		logger.WithError(err).WithField("docPath", docPath).Error("failed to remove all tags from document")
+		return err
 	}
-
-	if err := s.store.RemoveAllDocumentTags(ctx, docPath); err != nil {
-		logger.WithError(err).WithField("docPath", docPath).Error("failed to update tag index")
-		return fmt.Errorf("updating tag index: %w", err)
-	}
-
-	s.emitEvent(events.DocumentTagsUpdated, map[string]any{
-		"path": docPath,
-		"tags": []string{},
-	})
 
 	logger.WithField("docPath", docPath).Info("all tags removed from document")
-
-	s.notifySync("all tags removed from " + docPath)
 	return nil
 }
 

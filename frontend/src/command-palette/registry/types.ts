@@ -1,4 +1,5 @@
 import type { Project } from "../../shared/types";
+import type { Document } from "../../shared/types/Document";
 import type { NavigationState, PageName } from "../../shared/types/navigation";
 import type { CommandOption } from "../../shared/ui";
 import type { ToastOptions } from "../../shared/ui/Toast";
@@ -17,7 +18,7 @@ export interface CommandRegistryContext {
 	projects: Project[];
 	setCurrentProject: (project: Project | undefined) => void;
 	switchToLastProject: () => void;
-	getSelectedDocument: () => { path?: string; kind?: string } | null;
+	getSelectedDocument: () => Pick<Document, "path" | "kind" | "title" | "projectAlias"> | null;
 	notification: {
 		success: (msg: string, options?: ToastOptions) => void;
 		error: (msg: string) => void;
