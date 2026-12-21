@@ -690,10 +690,10 @@ func calculateDirSize(path string) (int64, error) {
 	return size, err
 }
 
-// backupTimeBudgetSeconds is 5s on unix; Windows CI runners copy small files about 2x slower.
+// backupTimeBudgetSeconds is 5s on unix; windows-latest runners have been measured at 9-22s for the same copy.
 func backupTimeBudgetSeconds() float64 {
 	if runtime.GOOS == "windows" {
-		return 15.0
+		return 60.0
 	}
 	return 5.0
 }
