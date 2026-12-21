@@ -72,6 +72,7 @@ jobs:
     # real stable/beta by SemVer. Commit sha is already embedded via the
     # BuildCommit ldflag, so it stays visible in About/logs.
     uses: ./.github/workflows/build-release.yml
+    secrets: inherit
     with:
       version: 0.0.0-nightly.${{ needs.guard.outputs.date }}
 

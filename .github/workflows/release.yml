@@ -11,6 +11,7 @@ jobs:
   build:
     needs: ci
     uses: ./.github/workflows/build-release.yml
+    secrets: inherit
     with:
       version: ${{ github.ref_name }}
 
