@@ -38,6 +38,9 @@ func NewStore(db *sql.DB) *Store {
 }
 
 func (s *Store) Create(ctx context.Context, p *Project) (*Project, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("creating project: %w", err)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("beginning transaction: %w", err)
