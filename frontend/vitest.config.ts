@@ -19,5 +19,12 @@ export default defineConfig({
     pool: "forks",
     execArgv: ["--max-old-space-size=8192"],
     testTimeout: 5000,
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**", "src/**/*.d.ts"],
+      reporter: ["text-summary"],
+      thresholds: { lines: 60 },
+    },
   },
 });
