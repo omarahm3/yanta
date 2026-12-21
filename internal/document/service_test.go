@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1349,9 +1350,6 @@ func TestService_HardDelete_ArchivedDocument(t *testing.T) {
 }
 
 func TestService_HardDeleteBatch_FileDeleteFailureKeepsRow(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
 	service, v, cleanup := setupServiceTest(t)
 	defer cleanup()
 
@@ -1361,9 +1359,10 @@ func TestService_HardDeleteBatch_FileDeleteFailureKeepsRow(t *testing.T) {
 	path2, err := service.Save(ctx, SaveRequest{ProjectAlias: "@test", Title: "Two", Blocks: []BlockNoteBlock{}})
 	require.NoError(t, err)
 
-	projectDir := v.ProjectPath("@test")
-	require.NoError(t, os.Chmod(projectDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(projectDir, 0o755) })
+	undeletable, err := v.DocumentPath(path1)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(undeletable))
+	require.NoError(t, os.MkdirAll(filepath.Join(undeletable, "child"), 0o755))
 
 	err = service.HardDeleteBatch(ctx, []string{path1, path2})
 	require.Error(t, err, "a file that cannot be removed must fail the batch")

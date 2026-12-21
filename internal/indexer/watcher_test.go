@@ -156,9 +156,11 @@ func TestWatcher_DebounceRapidWrites(t *testing.T) {
 	v := createTestVault(t)
 	mockIdx := &mockIndexer{}
 
-	watcher, err := NewWatcher(v, mockIdx,
-		WithDebounceWindow(200*time.Millisecond))
+	const window = time.Second
+	watcher, err := NewWatcher(v, mockIdx, WithDebounceWindow(window))
 	require.NoError(t, err)
+
+	docPath := createDocumentInVault(t, v, "@test-project", "Test")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -167,30 +169,24 @@ func TestWatcher_DebounceRapidWrites(t *testing.T) {
 	require.NoError(t, err)
 	defer watcher.Stop()
 
-	createProjectDir(t, v, "@test-project")
-	time.Sleep(200 * time.Millisecond)
-
-	docPath := createDocumentInVault(t, v, "@test-project", "Test")
-	time.Sleep(300 * time.Millisecond)
-
-	mockIdx.mu.Lock()
-	initialCount := len(mockIdx.indexed)
-	mockIdx.mu.Unlock()
-
+	start := time.Now()
 	for i := 0; i < 10; i++ {
 		modifyDocument(t, v, docPath, fmt.Sprintf("Content %d", i))
 		time.Sleep(10 * time.Millisecond)
 	}
+	require.Less(t, time.Since(start), window, "burst must fit in one debounce window")
 
-	time.Sleep(400 * time.Millisecond)
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		mockIdx.mu.Lock()
+		defer mockIdx.mu.Unlock()
+		assert.NotEmpty(c, mockIdx.indexed)
+	}, 5*time.Second, 50*time.Millisecond)
+
+	time.Sleep(window + 200*time.Millisecond)
 
 	mockIdx.mu.Lock()
 	defer mockIdx.mu.Unlock()
-
-	totalIndexed := len(mockIdx.indexed)
-	newIndexes := totalIndexed - initialCount
-
-	assert.Equal(t, 1, newIndexes, "rapid writes should be debounced to single index")
+	assert.Equal(t, []string{docPath}, mockIdx.indexed, "rapid writes should be debounced to single index")
 }
 
 func TestWatcher_DeleteDocument(t *testing.T) {
